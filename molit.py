@@ -8,7 +8,7 @@
   → 대구 2026.10·부산 2026.11에서 그 사이트와 차이 1% 안팎 (정확한 규칙은 공개되어 있지 않음)
 
 API는 '시·군·구 하나 × 한 달'씩만 주고 하루 호출 수가 정해져 있어서,
-  1) 최근 3개월은 12시간마다 다시 받고 (늦게 신고된 계약 반영)
+  1) 최근 3개월은 24시간마다 다시 받고 (늦게 신고된 계약 반영)
   2) 과거는 최근 달부터 거꾸로, 전국을 고르게 조금씩 채운다 (받은 만큼 저장, 다음에 이어서).
 코드 목록: data/lawd_sgg.csv (행정표준코드관리시스템 법정동코드, 2026 개편 반영된 현재 코드.
 국토부가 과거 거래도 새 코드로 옮겨 두어서 현재 코드만으로 과거까지 받을 수 있음)
@@ -35,7 +35,7 @@ SERVICES = {  # 이름: (서비스, 시작 연월, config 키)
     "rent": ("RTMSDataSvcAptRent", "201101", "datagokr_rent_key"),
 }
 RECENT_MONTHS = 3
-RECENT_HOURS = 12        # 최근 3개월을 다시 받는 간격
+RECENT_HOURS = 24        # 최근 3개월을 다시 받는 간격 (하루 한 번: 아낀 호출은 과거 채우기에)
 # GitHub Actions(molit.yml)가 1시간마다 받아 두는 곳. 내 PC 서버는 여기서 복사만 해 온다 (호출 한도를 같이 쓰지 않게)
 STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/molit-data/molit_state.json"
 VERSION = 2   # 2: 전월세 중복·소액 보증금 월세 제외 규칙
@@ -125,6 +125,10 @@ def fetch_month(svc: str, key: str, code: str, ym: str) -> dict[str, int]:
             # 22: 하루 호출 한도 초과, 30/31: 키 문제 → 이번 실행은 그만
             raise LimitReached(f"{rc} {(root.findtext('.//resultMsg') or root.findtext('.//returnAuthMsg') or '').strip()}")
         items = root.findall(".//item")
+        total = int(root.findtext(".//totalCount") or 0)
+        if not items and (page - 1) * 1000 < total:
+            # 아직 남았다는데 빈 쪽이 옴 → 일부만 센 값이 저장되지 않게 이 칸은 다음에 다시
+            raise ValueError(f"빈 쪽 {page} (전체 {total}건)")
         for it in items:
             if svc == "trade":
                 if not (it.findtext("cdealType") or "").strip():   # 해제된 거래 제외
@@ -140,8 +144,7 @@ def fetch_month(svc: str, key: str, code: str, ym: str) -> dict[str, int]:
                     continue
                 seen.add(k)
                 counts[kind] += 1
-        total = int(root.findtext(".//totalCount") or 0)
-        if page * 1000 >= total or not items:
+        if page * 1000 >= total:
             return counts
         page += 1
 
@@ -154,7 +157,7 @@ def empty_state() -> dict:
 
 def update(config: dict, state: dict | None, max_calls: int = 4000, deadline_s: float = 480,
            workers: int = 4, today: date | None = None, log=print) -> dict:
-    """키가 있는 서비스마다 '최근 3개월 다시(12시간마다) + 과거 조금 더' 받아 state를 고친다."""
+    """키가 있는 서비스마다 '최근 3개월 다시(24시간마다) + 과거 조금 더' 받아 state를 고친다."""
     today = today or date.today()
     state = state if state and state.get("version") == VERSION else empty_state()
     state["errors"] = []
@@ -169,7 +172,7 @@ def update(config: dict, state: dict | None, max_calls: int = 4000, deadline_s: 
             continue
         stop_at = time.time() + deadline_s / max(1, len(active))   # 매매·전월세가 시간을 나눠 쓴다
         oldest = state["oldest"][svc]
-        # 1) 최근 3개월 (모든 지역, 칸마다 12시간이 지난 것만)  2) 과거: 달마다 모든 지역을 한 번씩, 최근 → 과거 순서
+        # 1) 최근 3개월 (모든 지역, 칸마다 24시간이 지난 것만)  2) 과거: 달마다 모든 지역을 한 번씩, 최근 → 과거 순서
         recent = {f"{c}-{_ym_add(now, -i)}" for i in range(RECENT_MONTHS) for c in codes}
         cells = {k: v for k, v in state["recent_cells"].get(svc, {}).items() if k in recent}   # 지난 달 것은 버림
         state["recent_cells"][svc] = cells

@@ -108,6 +108,18 @@ class UpdateOutputTest(unittest.TestCase):
         st = self.run_update(fake)
         self.assertEqual(permits.yearly({"10100": st["recs"]["27110-10100"]}), {2022: 350})
 
+    def test_empty_middle_page_not_saved(self):
+        # 150건이라는데 2쪽이 빈 채로 오면, 1쪽(100건)만 저장하지 않고 그 동을 다음에 다시 받는다
+        def fake(url):
+            if "HsPms" in url and "sigunguCd=27110" in url:
+                return ok([hs("20220101", 300)] * 100, total=150) if "pageNo=1&" in url else ok([], total=150)
+            return ok([])
+        with mock.patch.object(permits.time, "sleep", lambda *_: None):
+            st = self.run_update(fake)
+        self.assertNotIn("27110-10100", st["done"]["h"])
+        self.assertNotIn("27110-10100", st["recs"])
+        self.assertIn("41111-10100", st["done"]["h"])   # 다른 동은 그대로
+
     def test_incomplete_sgg_hidden_and_city_sum(self):
         def fake(url):
             if "HsPms" in url and "sigunguCd=41111" in url:

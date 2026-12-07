@@ -36,7 +36,7 @@ VERSION = 1
 MIN_HHLD = 30
 REFRESH_DAYS = 30       # 동마다 이만큼 지나면 다시 받는다
 FROM_YEAR = 2013        # 화면은 2013년부터 (공급물량 탭과 같게)
-RATE_PER_SEC = 5
+RATE_PER_SEC = 5        # 모든 작업자를 합친 초당 요청 수 (작업자 8개: 느린 응답을 기다리는 동안 다른 동을 받는다)
 _lock = threading.Lock()
 _rate_lock = threading.Lock()
 _next_slot = [0.0]
@@ -194,8 +194,11 @@ def fetch_dong(svc: str, key: str, sgg: str, bjd: str) -> list[list]:
                 if i == 2:
                     raise
                 time.sleep(2 * (i + 1))
+        if not items and (page - 1) * 100 < total:
+            # 아직 남았다는데 빈 쪽이 옴 → 일부만 저장되지 않게 이 동은 다음에 다시
+            raise Transient(f"빈 쪽 {page} (전체 {total}건)")
         out += pick(items)
-        if page * 100 >= total or not items:
+        if page * 100 >= total:
             return out
         page += 1
 
@@ -206,7 +209,7 @@ def empty_state() -> dict:
 
 
 def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: float = 1500,
-           workers: int = 4, only: set[str] | None = None, log=print) -> dict:
+           workers: int = 8, only: set[str] | None = None, log=print) -> dict:
     """30일 넘게 안 받은 동(처음이면 전부)을 오래된 순서로, 한도·시간 안에서 받는다."""
     state = state if state and state.get("version") == VERSION else empty_state()
     state["errors"] = []

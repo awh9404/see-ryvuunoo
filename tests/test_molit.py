@@ -70,6 +70,22 @@ class RentRuleTest(unittest.TestCase):
             self.assertEqual(molit.fetch_month("rent", "k", "26350", "202611"), {"jeonse": 2, "wolse": 2})
 
 
+class PagingTest(unittest.TestCase):
+    def test_empty_middle_page_raises(self):
+        # 1,500건이라는데 2쪽이 빈 채로 오면, 1쪽만 센 값을 돌려주지 않고 실패(그 칸은 다음에 다시)
+        def page(n, total):
+            items = "<item><cdealType></cdealType></item>" * n
+            return (f"<response><header><resultCode>000</resultCode></header><body><items>{items}</items>"
+                    f"<totalCount>{total}</totalCount></body></response>").encode("utf-8")
+        with mock.patch.object(molit, "_open", side_effect=[page(1000, 1500), page(0, 1500)]):
+            with self.assertRaises(ValueError):
+                molit.fetch_month("trade", "k", "11110", "202611")
+        with mock.patch.object(molit, "_open", side_effect=[page(1000, 1500), page(500, 1500)]):
+            self.assertEqual(molit.fetch_month("trade", "k", "11110", "202611"), {"trade": 1500})
+        with mock.patch.object(molit, "_open", side_effect=[page(0, 0)]):   # 거래 없는 달은 0
+            self.assertEqual(molit.fetch_month("trade", "k", "11110", "202611"), {"trade": 0})
+
+
 class UpdateTest(unittest.TestCase):
     def test_recent_once_then_backfill(self):
         codes = {"11110": "서울특별시 종로구", "11140": "서울특별시 중구"}
@@ -89,7 +105,7 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(len(first), 10)                       # 최근 3개월 6칸 + 과거 4칸
         self.assertIn(("trade", "11110", "202612"), first)
         self.assertEqual(first_oldest, "202608")               # 과거 2달(9월, 8월)
-        # 12시간 안에 다시 돌면 최근 3개월은 건너뛰고 과거만 이어서
+        # 24시간 안에 다시 돌면 최근 3개월은 건너뛰고 과거만 이어서
         self.assertTrue(all(ym < "202609" for _, _, ym in calls))
         self.assertEqual(sorted({ym for _, _, ym in calls}), ["202606", "202607"])
         self.assertEqual(st["oldest"]["trade"]["11110"], "202606")
