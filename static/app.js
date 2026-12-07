@@ -1,14 +1,23 @@
 "use strict";
 
 const TILES = {
-  kr: ["kr_base_rate", "kr_usdkrw", "kr_ktb10", "kr_fx_reserves", "kr_mortgage",
-       "kr_mortgage_spread", "m1_yoy", "m2_yoy_new", "m1m2_new"],
-  us: ["us_fed_upper", "us_ust10"],
+  kr: ["kr_usdkrw", "kr_ktb10", "kr_fx_reserves", "kr_mortgage",
+       "kr_mortgage_spread", "m1_yoy", "m2_yoy_old", "m1m2_long"],
+  // 한국과 같은 순서: 10년 국채 → (미국만 있는 지표) → M1 → M2
+  us: ["us_ust10", "us_core_pce_yoy", "us_cpi_yoy", "us_unrate", "us_icsa", "oil_wti",
+       "us_m1_yoy", "us_m2_yoy"],
 };
 const SHORT = {
   m1_yoy: "M1 증가율(전년동월비)",
-  m2_yoy_new: "신 M2 증가율(전년동월비)",
-  m1m2_new: "M1/신 M2 비율",
+  m2_yoy_old: "구 M2 증가율(전년동월비)",
+  us_m1_yoy: "M1 증가율(전년동월비)",
+  us_m2_yoy: "M2 증가율(전년동월비)",
+  us_core_pce_yoy: "근원PCE(전년동월비)",
+  us_cpi_yoy: "CPI(전년동월비)",
+  us_unrate: "실업률",
+  us_icsa: "신규 실업수당청구(주간)",
+  oil_wti: "WTI(월평균)",
+  m1m2_long: "M1/구 M2 비율",   // 장기 계열(과거 통계+현재)의 최신 값 = 현재 M1/구 M2
   kr_mortgage: "주담대 금리(신규)",
 };
 // 장기 M1/M2 차트에 표시할 주요 사건 ["YYYY-MM", "이름"]. 자유롭게 추가·삭제하세요.
@@ -22,12 +31,12 @@ const EVENTS = [
   ["2020-03", "코로나19"],
   ["2022-07", "빅스텝 금리인상"],
 ];
-const DELTA_LABEL = { D: "전일 대비", M: "전월 대비", Q: "전분기 대비" };
+const DELTA_LABEL = { D: "전일 대비", W: "전주 대비", M: "전월 대비", Q: "전분기 대비" };
 
 const state = {
   data: null,
   bondYears: 0, fxYears: 0,   // 0 = 전체(2020~)
-  basis: "new", moneyKind: "yoy", longBasis: "old", longAvg: "all", longHouse: true, group: "total", mortYears: 0,
+  basis: "new", m1Years: 0, m2Years: 0, usM1Years: 3, usM2Years: 3, usCpiYears: 15, usPceYears: 15, usOilYears: 15, usJobYears: 3, longBasis: "old", longAvg: "all", longHouse: true, group: "total", mortYears: 0,
 };
 const charts = {};
 const $ = (s) => document.querySelector(s);
@@ -49,13 +58,13 @@ function fmt(v, unit) {
 }
 function fmtDelta(d, unit) {
   const u = unit === "%" || unit === "%p" ? "%p" : unit === "지수" ? "" : unit;
-  const digits = u === "%p" ? 2 : unit === "억달러" ? 0 : unit === "지수" ? 0 : 1;
+  const digits = u === "%p" ? 2 : unit === "억달러" || unit === "건" ? 0 : unit === "지수" ? 0 : 1;
   const s = Math.abs(d).toLocaleString("ko-KR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   return s + (u ? (u === "%p" ? "%p" : u) : "");
 }
 function fmtDate(d, freq) {
   const [y, m, day] = d.split("-");
-  if (freq === "D") return `${y}.${m}.${day}`;
+  if (freq === "D" || freq === "W") return `${y}.${m}.${day}`;   // 주간 자료는 그 주가 끝나는 날
   if (freq === "Q") return `${y}년 ${Math.floor((+m - 1) / 3) + 1}분기`;
   return `${y}.${m}`;
 }
@@ -111,18 +120,32 @@ function setupHover() {
     });
     return items;
   };
-  // 세로 기준선
+  // 마우스 기준선: 세로선(가리킨 시점) + 가로선(마우스 높이). 경제지표·부동산 탭의 모든 그래프에 적용
   Chart.register({
     id: "crosshair",
+    afterEvent(chart, args) {
+      const e = args.event, a = chart.chartArea;
+      const inside = a && e.type !== "mouseout" && e.x >= a.left && e.x <= a.right && e.y >= a.top && e.y <= a.bottom;
+      const y = inside ? e.y : null;
+      if (y !== chart.$crossY) { chart.$crossY = y; args.changed = true; }   // 마우스를 움직이면 가로선도 따라가게 다시 그림
+    },
     afterDatasetsDraw(chart) {
       const act = chart.tooltip?.getActiveElements?.() || [];
-      if (!act.length) return;
+      const y = chart.$crossY;
+      if (!act.length && y == null) return;
       const { ctx, chartArea: a } = chart;
-      const x = act[0].element.x;
       ctx.save();
       ctx.strokeStyle = alpha(css("--muted"), 0.55);
       ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(x, a.top); ctx.lineTo(x, a.bottom); ctx.stroke();
+      if (act.length) {
+        const x = act[0].element.x;
+        ctx.beginPath(); ctx.moveTo(x, a.top); ctx.lineTo(x, a.bottom); ctx.stroke();
+      }
+      if (y != null) {
+        // 가로선은 격자선과 헷갈리지 않게 조금 진한 점선
+        ctx.strokeStyle = alpha(css("--muted"), 0.85); ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(a.left, y); ctx.lineTo(a.right, y); ctx.stroke();
+      }
       ctx.restore();
     },
   });
@@ -294,38 +317,179 @@ function renderFx() {
 }
 
 /* ── 통화량 ───────────────────────────────────────── */
-function bases() { return state.basis === "both" ? ["new", "old"] : [state.basis]; }
 const BASIS_LABEL = { new: "신", old: "구" };
 function coverage(id) {
   const p = S(id).points;
   return p.length ? `${fmtDate(p[0][0], "M")} ~ ${fmtDate(p.at(-1)[0], "M")}` : "없음";
 }
+// M1·M2 증가율: M1, M2를 따로 그리고, 그래프마다 MoM(전월비, 왼쪽 눈금)과 YoY(전년동월비, 오른쪽 눈금)를 함께
+const MOM_COLOR = "#e0525e", YOY_COLOR = "#3d7be0";
 function renderMoney() {
-  const kind = state.moneyKind, c1 = css("--kr"), c2 = css("--accent3");
-  const sets = [];
-  // 전월비는 들쭉날쭉해서: 월별 값은 흐린 가는 선, 3개월 이동평균은 진한 선
-  const add = (label, points, color, dash) => {
-    if (kind === "mom") {
-      sets.push(line(`${label} 월별`, points, alpha(color, 0.16), { unit: "%", borderWidth: 1, borderDash: dash, hideLegend: true }));
-      sets.push(line(`${label} 3개월 평균`, movingAvg(points, 3), color, { unit: "%", borderWidth: 2, borderDash: dash }));
-    } else {
-      sets.push(line(label, points, color, { unit: "%", borderWidth: 1.6, borderDash: dash }));
+  // id: 그래프, name: 선 이름 앞부분, momId·yoyId: 자료, y: 기간(년, 0 = 전체)
+  const one = (id, name, momId, yoyId, y) => {
+    const mom = lastYears(S(momId).points, y);
+    const yoy = lastYears(S(yoyId).points, y);
+    const sets = [
+      line(`${name}(MoM)`, mom, MOM_COLOR, { unit: "%", yAxisID: "y", borderWidth: 1.8,
+        cubicInterpolationMode: "default", tension: 0, endText: `${name}(MoM) ${mom.at(-1)?.[1].toFixed(1)}` }),
+      line(`${name}(YoY) (오른쪽)`, yoy, YOY_COLOR, { unit: "%", yAxisID: "y1", borderWidth: 1.8,
+        endText: `${name}(YoY) ${yoy.at(-1)?.[1].toFixed(1)}` }),
+    ];
+    const opts = baseOptions({ freq: "M", y1: true, yUnit: "%", y1Unit: "%" });
+    const ink = css("--ink"), rule = css("--rule");
+    opts.scales.y.ticks.color = MOM_COLOR;
+    opts.scales.y.grid.color = (ctx) => (ctx.tick.value === 0 ? ink : rule);   // MoM 0 선은 진하게
+    opts.scales.y1.ticks.color = YOY_COLOR;
+    // 왼쪽(MoM)·오른쪽(YoY) 눈금의 0을 같은 높이에 (참고 그림처럼)
+    const range = (axis) => {
+      const v = sets.filter((d) => d.yAxisID === axis).flatMap((d) => d.data.map((q) => q.y)).filter((q) => q != null);
+      let lo = Math.min(0, ...v), hi = Math.max(0, ...v);
+      const pad = (hi - lo) * 0.05; return [lo - pad, hi + pad];
+    };
+    const r0 = range("y"), r1 = range("y1");
+    const f = Math.max(...[r0, r1].map(([lo, hi]) => -lo / (hi - lo)));   // 0 아래가 차지하는 비율 (큰 쪽에 맞춤)
+    if (f > 0 && f < 1) {
+      for (const [ax, [, hi]] of [["y", r0], ["y1", r1]]) {
+        Object.assign(opts.scales[ax], { min: -f / (1 - f) * hi, max: hi });
+        opts.scales[ax].ticks.includeBounds = false;
+      }
     }
+    // 선 끝 이름표 자리 (이름표 길이에 맞춤)
+    opts.layout = { padding: { right: Math.max(...sets.map((d) => d.endText.length)) * 7.5 + 14 } };
+    if (charts[id]) charts[id].destroy();
+    charts[id] = new Chart(document.getElementById(id), { type: "line", data: { datasets: sets }, options: opts, plugins: [endLabels] });
   };
-  add("M1", S(`m1_${kind}`).points, c1);  // M1은 개편 대상이 아니라 하나뿐
-  for (const b of bases()) {
-    add(`${BASIS_LABEL[b]} M2`, S(`m2_${kind}_${b}`).points, c2,
-        b === "old" && state.basis === "both" ? [5, 4] : undefined);
+  const how = "빨간 선은 MoM(전월비, 계절조정계열, 왼쪽 눈금), 파란 선은 YoY(전년동월비, 원계열, 오른쪽 눈금)입니다.";
+  one("chart-m1", "M1", "m1_mom", "m1_yoy", state.m1Years);   // M1은 개편 대상이 아니라 하나뿐
+  $("#m1-note").textContent = `전체 자료: MoM ${coverage("m1_mom")}, YoY ${coverage("m1_yoy")}. ${how}`;
+  const b = state.basis;
+  one("chart-m2", `${BASIS_LABEL[b]} M2`, `m2_mom_${b}`, `m2_yoy_${b}`, state.m2Years);
+  $("#m2-note").textContent = `전체 자료: MoM ${coverage(`m2_mom_${b}`)}, YoY ${coverage(`m2_yoy_${b}`)}. ${how}` +
+    " 신 M2는 2026.1 개편으로 수익증권을 뺀 값, 구 M2는 수익증권을 포함한 기존 기준.";
+  // 미국 (FRED): 한국과 같은 모양·같은 기준
+  if (S("us_m1_mom") && S("us_m2_mom")) {
+    one("chart-us-m1", "M1", "us_m1_mom", "us_m1_yoy", state.usM1Years);
+    $("#us-m1-note").textContent = `출처: FRED(미국 연준) M1. 전체 자료: MoM ${coverage("us_m1_mom")}, YoY ${coverage("us_m1_yoy")}. ${how}` +
+      " 2020년 5월 M1 정의가 바뀌어(저축성예금 포함) 금액이 3배 넘게 뛰었기 때문에, MoM 2020.05와 YoY 2020.05~2021.04가 크게 튀어 보입니다.";
+    one("chart-us-m2", "M2", "us_m2_mom", "us_m2_yoy", state.usM2Years);
+    $("#us-m2-note").textContent = `출처: FRED(미국 연준) M2. 전체 자료: MoM ${coverage("us_m2_mom")}, YoY ${coverage("us_m2_yoy")}. ${how}`;
+  }
+}
+
+/* ── 미국 CPI ─────────────────────────────────────── */
+const FED_TARGET = 2;   // 미국 연준 물가목표 (%, 공식적으로는 PCE 기준)
+const US_SHADES = [["2020-02", "2020-04", "코로나팬데믹"]];   // 회색 구간 [시작 달, 끝 달, 이름] (미국 경기침체 기간)
+// 회색 구간: 그 기간을 옅게 칠하고 위에 이름
+const shadeBands = {
+  id: "shadeBands",
+  beforeDatasetsDraw(chart, _a, opts) {
+    const { ctx, chartArea: a, scales: { x } } = chart;
+    ctx.save();
+    for (const [s, e, name] of opts.bands || []) {
+      const end = new Date(e + "-01"); end.setMonth(end.getMonth() + 1);   // 끝 달의 마지막까지
+      const x0 = Math.max(a.left, x.getPixelForValue(new Date(s + "-01").getTime()));
+      const x1 = Math.min(a.right, x.getPixelForValue(end.getTime()));
+      if (x1 <= x0) continue;
+      ctx.fillStyle = opts.fill; ctx.fillRect(x0, a.top, x1 - x0, a.bottom - a.top);
+      ctx.fillStyle = opts.text; ctx.font = "11px Pretendard Variable, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(name, (x0 + x1) / 2, a.top + 14);   // 구간 안쪽 위 (위쪽 범례와 겹치지 않게)
+    }
+    ctx.restore();
+  },
+};
+// 미국 물가 그래프 (CPI·PCE 공통): 전체·근원 두 선 + 회색 구간(+ 물가목표 점선)
+function usPriceChart(id, name, sid, coreSid, years, target) {
+  const all = lastYears(S(sid).points, years), core = lastYears(S(coreSid).points, years);
+  const sets = [
+    line(name, all, MOM_COLOR, { unit: "%", borderWidth: 2, endText: `${name} ${all.at(-1)[1].toFixed(1)}` }),
+    line(`근원${name}`, core, YOY_COLOR, { unit: "%", borderWidth: 2, endText: `근원${name} ${core.at(-1)[1].toFixed(1)}` }),
+  ];
+  if (target != null) {
+    const xs = [all[0][0], all.at(-1)[0]];
+    sets.push(line("물가목표", xs.map((d) => [d, target]), css("--muted"), { unit: "%", borderWidth: 1.8, borderDash: [6, 5],
+      noHover: true, endText: `물가목표 ${target.toFixed(1)}` }));
   }
   const opts = baseOptions({ freq: "M", yUnit: "%" });
-  if (kind === "mom") {
-    const ink = css("--ink"), rule = css("--rule");
-    opts.scales.y.grid.color = (ctx) => (ctx.tick.value === 0 ? ink : rule);
-  }
-  draw("chart-money", { data: { datasets: sets }, options: opts });
-  $("#money-note").textContent = `${coverage(`m1_${kind}`)}. ` +
-    (kind === "yoy" ? "원계열 기준." : "계절조정계열 기준. 진한 선은 3개월 이동평균, 흐린 선은 월별 값.") +
-    " 신 M2는 2026.1 개편으로 수익증권을 뺀 값, 구 M2는 수익증권을 포함한 기존 기준.";
+  const ink = css("--ink"), rule = css("--rule");
+  opts.scales.y.grid.color = (ctx) => (ctx.tick.value === 0 ? ink : rule);
+  opts.layout = { padding: { right: 96 } };   // 오른쪽: 선 끝 이름표
+  opts.plugins.shadeBands = { bands: US_SHADES, fill: alpha(css("--muted"), 0.18), text: css("--muted") };
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id),
+    { type: "line", data: { datasets: sets }, options: opts, plugins: [shadeBands, endLabels] });
+}
+function renderUsCpi() {
+  if (!S("us_cpi_yoy") || !S("us_core_cpi_yoy")) return;
+  usPriceChart("chart-us-cpi", "CPI", "us_cpi_yoy", "us_core_cpi_yoy", state.usCpiYears, null);
+  $("#us-cpi-note").textContent = `출처: FRED(미국 노동통계국) CPI·근원CPI(식료품·에너지 제외), 계절조정계열로 계산한 전년동월비. ` +
+    `전체 자료: CPI ${coverage("us_cpi_yoy")}, 근원CPI ${coverage("us_core_cpi_yoy")}. ` +
+    "회색 구간은 코로나 팬데믹 경기침체(2020.02~04)입니다.";
+}
+function renderUsPce() {
+  if (!S("us_pce_yoy") || !S("us_core_pce_yoy")) return;
+  usPriceChart("chart-us-pce", "PCE", "us_pce_yoy", "us_core_pce_yoy", state.usPceYears, FED_TARGET);
+  $("#us-pce-note").textContent = `출처: FRED(미국 경제분석국) PCE·근원PCE(식료품·에너지 제외) 물가지수(계절조정)로 계산한 전년동월비. ` +
+    `전체 자료: PCE ${coverage("us_pce_yoy")}, 근원PCE ${coverage("us_core_pce_yoy")}. ` +
+    "점선은 미국 연준의 물가목표 2%(공식 목표는 PCE 기준), 회색 구간은 코로나 팬데믹 경기침체(2020.02~04)입니다.";
+}
+
+/* ── 국제유가 (WTI·브렌트유 월평균, 달러/배럴) ───────── */
+function renderUsOil() {
+  if (!S("oil_wti") || !S("oil_brent")) return;
+  const y = state.usOilYears;
+  const wti = lastYears(S("oil_wti").points, y);
+  // 브렌트유도 WTI와 같은 기간으로 자른다 (끝 달이 같으므로)
+  const brent = S("oil_brent").points.filter((p) => !wti.length || p[0] >= wti[0][0]);
+  const sets = [
+    line("WTI", wti, MOM_COLOR, { unit: "달러", borderWidth: 2, endText: `WTI ${wti.at(-1)[1].toFixed(1)}` }),
+    line("브렌트유", brent, YOY_COLOR, { unit: "달러", borderWidth: 2, endText: `브렌트유 ${brent.at(-1)[1].toFixed(1)}` }),
+  ];
+  const opts = baseOptions({ freq: "M" });
+  opts.layout = { padding: { right: 96 } };   // 오른쪽: 선 끝 이름표
+  opts.plugins.shadeBands = { bands: US_SHADES, fill: alpha(css("--muted"), 0.18), text: css("--muted") };
+  const id = "chart-us-oil";
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id),
+    { type: "line", data: { datasets: sets }, options: opts, plugins: [shadeBands, endLabels] });
+  $("#us-oil-note").textContent = "출처: 야후 파이낸스. WTI(뉴욕상업거래소)·브렌트유(ICE) 최근월물 선물의 하루 종가를 달마다 평균한 값(달러/배럴)이며, " +
+    `이번 달은 오늘까지의 평균입니다. 전체 자료: WTI ${coverage("oil_wti")}, 브렌트유 ${coverage("oil_brent")}. ` +
+    "회색 구간은 코로나 팬데믹 경기침체(2020.02~04)입니다.";
+}
+
+/* ── 미국 실업: 실업률(월, 왼쪽 눈금) + 신규 실업수당청구(주간, 오른쪽 눈금) ── */
+function renderUsJob() {
+  if (!S("us_unrate") || !S("us_icsa")) return;
+  const y = state.usJobYears;
+  const claims = lastYears(S("us_icsa").points, y);
+  // 실업률(월)은 청구 건수(주)와 같은 기간으로 자른다. 전체 보기에서는 청구 자료가 시작하는 1967년부터.
+  const from = claims.length ? claims[0][0].slice(0, 7) + "-01" : "";
+  const rate = S("us_unrate").points.filter((p) => p[0] >= from);
+  const sets = [
+    line("실업률", rate, MOM_COLOR, { unit: "%", yAxisID: "y", borderWidth: 2,
+      labelNote: (x) => ` (${fmtDate(x, "M")})`, endText: `실업률 ${rate.at(-1)[1].toFixed(1)}` }),
+    line("실업수당청구 (오른쪽)", claims, YOY_COLOR, { unit: "건", yAxisID: "y1", borderWidth: 1.6,
+      cubicInterpolationMode: "default", tension: 0,
+      labelNote: (x) => ` (${fmtDate(x, "D")} 주)`, endText: `청구 ${(claims.at(-1)[1] / 1000).toFixed(0)}천` }),
+  ];
+  const opts = baseOptions({ freq: "D", y1: true, yUnit: "%" });
+  opts.plugins.tooltip.callbacks.title = () => "";   // 날짜는 선마다 뒤에 따로 표시 (월·주 자료가 섞여 있어서)
+  // 두 눈금 모두 0부터. 참고 그림처럼 실업률은 위쪽, 청구 건수는 아래쪽 절반에 오도록 위 끝을 정한다
+  // (예: 실업률 최고 4.5% → 5, 청구 최고 26만 건 → 50만)
+  opts.scales.y.min = 0; opts.scales.y1.min = 0;
+  opts.scales.y.max = Math.ceil(Math.max(...rate.map((p) => p[1])) * 1.1);
+  opts.scales.y1.max = Math.ceil(Math.max(...claims.map((p) => p[1])) * 1.9 / 100000) * 100000;
+  opts.scales.y.ticks.color = MOM_COLOR;
+  opts.scales.y1.ticks.color = YOY_COLOR;
+  opts.layout = { padding: { right: Math.max(...sets.map((d) => d.endText.length)) * 7.5 + 14 } };
+  opts.plugins.shadeBands = { bands: US_SHADES, fill: alpha(css("--muted"), 0.18), text: css("--muted") };
+  const id = "chart-us-job";
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id),
+    { type: "line", data: { datasets: sets }, options: opts, plugins: [shadeBands, endLabels] });
+  $("#us-job-note").textContent = "출처: FRED(미국 노동통계국 실업률, 미국 노동부 신규 실업수당청구), 둘 다 계절조정. " +
+    "빨간 선은 실업률(매달, 왼쪽 눈금), 파란 선은 신규 실업수당청구 건수(매주 토요일로 끝나는 한 주, 오른쪽 눈금)입니다. " +
+    `전체 자료: 실업률 ${coverage("us_unrate")}, 실업수당청구 ${fmtDate(S("us_icsa").points[0][0], "D")} ~ ${fmtDate(S("us_icsa").points.at(-1)[0], "D")}. ` +
+    "회색 구간은 코로나 팬데믹 경기침체(2020.02~04)입니다.";
 }
 
 /* 사건 세로선 + 통계 기준 변경선을 그리는 Chart.js 플러그인 */
@@ -465,7 +629,7 @@ function renderStatus() {
 }
 function renderAll() {
   renderStatus(); renderHero(); renderTiles(); renderBond(); renderFx();
-  renderLong(); renderMoney(); renderSurvey(); renderMortgage();
+  renderLong(); renderMoney(); renderSurvey(); renderMortgage(); renderUsCpi(); renderUsPce(); renderUsOil(); renderUsJob();
 }
 
 async function load(force = false) {
@@ -510,10 +674,25 @@ document.addEventListener("DOMContentLoaded", () => {
   setupHover();
   showTab();
   window.addEventListener("hashchange", () => { showTab(); window.scrollTo(0, 0); });
+  // 경제지표 탭 안에서 한국 / 미국 고르기
+  $("#eco-subtabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-eco]"); if (!b) return;
+    for (const x of document.querySelectorAll("#eco-subtabs [data-eco]")) {
+      x.setAttribute("aria-selected", String(x === b));
+      $(`#eco-${x.dataset.eco}`).hidden = x !== b;
+    }
+  });
   seg("#bond-range", "bondYears", "y", renderBond, Number);
   seg("#fx-range", "fxYears", "y", renderFx, Number);
   seg("#basis", "basis", "b", renderMoney);
-  seg("#money-kind", "moneyKind", "k", renderMoney);
+  seg("#m1-range", "m1Years", "y", renderMoney, Number);
+  seg("#m2-range", "m2Years", "y", renderMoney, Number);
+  seg("#us-m1-range", "usM1Years", "y", renderMoney, Number);
+  seg("#us-m2-range", "usM2Years", "y", renderMoney, Number);
+  seg("#us-cpi-range", "usCpiYears", "y", renderUsCpi, Number);
+  seg("#us-pce-range", "usPceYears", "y", renderUsPce, Number);
+  seg("#us-oil-range", "usOilYears", "y", renderUsOil, Number);
+  seg("#us-job-range", "usJobYears", "y", renderUsJob, Number);
   seg("#long-basis", "longBasis", "b", renderLong);
   seg("#long-avg", "longAvg", "a", renderLong);
   $("#long-house").addEventListener("change", (e) => { state.longHouse = e.target.checked; if (state.data) renderLong(); });

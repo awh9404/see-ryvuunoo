@@ -13,7 +13,7 @@ FX_LONG_START = date(1986, 1, 1)
 # 주담대 금리·가산금리는 이 날짜부터 (ECOS 주담대 금리는 실제로 2001.09부터 있음).
 MORTGAGE_START = date(2001, 1, 1)
 
-# source: "ecos" | "fred"
+# source: "ecos" | "fred" | "yahoo"
 # freq: D(일) / M(월) / Q(분기)
 # full: True면 전체 기간, start가 있으면 그 날짜부터, 둘 다 없으면 START부터
 # factor: 단위 환산 배수
@@ -25,6 +25,10 @@ def ecos(stat, freq, item, **kw):
 
 def fred(series_id, freq, **kw):
     return {"source": "fred", "series_id": series_id, "freq": freq, **kw}
+
+
+def yahoo(symbol, **kw):
+    return {"source": "yahoo", "symbol": symbol, "freq": "M", **kw}
 
 
 RAW = {
@@ -77,6 +81,23 @@ RAW = {
     "us_fed_upper": fred("DFEDTARU", "D", name="미국 기준금리(상단)", unit="%"),
     "us_fed_lower": fred("DFEDTARL", "D", name="미국 기준금리(하단)", unit="%"),
     "us_ust10": fred("DGS10", "D", name="미국채 10년", unit="%"),
+    # ── 미국 통화량 (FRED, 십억 달러, 1959~). 한국과 같은 기준: YoY는 원계열(NS), MoM은 계절조정(SL)
+    "us_m1_nsa": fred("M1NS", "M", full=True, name="미국 M1 원계열", unit="십억달러"),
+    "us_m1_sa": fred("M1SL", "M", full=True, name="미국 M1 계절조정", unit="십억달러"),
+    "us_m2_nsa": fred("M2NS", "M", full=True, name="미국 M2 원계열", unit="십억달러"),
+    "us_m2_sa": fred("M2SL", "M", full=True, name="미국 M2 계절조정", unit="십억달러"),
+    # ── 미국 물가 (FRED, 지수). YoY는 계절조정계열로 계산 (사용자가 참고하는 사이트와 같은 기준)
+    "us_cpi_sa": fred("CPIAUCSL", "M", full=True, name="미국 CPI 계절조정", unit="지수"),
+    "us_core_cpi_sa": fred("CPILFESL", "M", full=True, name="미국 근원CPI 계절조정", unit="지수"),
+    # PCE 물가지수 (미국 경제분석국, 계절조정만 있음)
+    "us_pce": fred("PCEPI", "M", full=True, name="미국 PCE 물가지수", unit="지수"),
+    "us_core_pce": fred("PCEPILFE", "M", full=True, name="미국 근원PCE 물가지수", unit="지수"),
+    # ── 미국 고용 (FRED, 계절조정): 실업률(월, 1948~), 신규 실업수당청구(주간, 토요일로 끝나는 주, 1967~)
+    "us_unrate": fred("UNRATE", "M", full=True, name="미국 실업률", unit="%"),
+    "us_icsa": fred("ICSA", "W", full=True, name="미국 신규 실업수당청구", unit="건"),
+    # ── 국제유가 (야후 파이낸스, 최근월 선물 일별 종가의 월평균, 달러/배럴). WTI 2000.08~, 브렌트 2007.07~
+    "oil_wti": yahoo("CL=F", start=date(2000, 1, 1), name="WTI", unit="달러"),
+    "oil_brent": yahoo("BZ=F", start=date(2000, 1, 1), name="브렌트유", unit="달러"),
 }
 
 # ── 미분양주택 (국토교통부 집계, ECOS 901Y074, 월별, 2007.01~, 단위: 호)

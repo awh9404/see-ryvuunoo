@@ -1,4 +1,4 @@
-"""한국은행 ECOS / 미국 FRED API 호출."""
+"""한국은행 ECOS / 미국 FRED / 야후 파이낸스(유가) 호출."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from calc import Series
 
@@ -109,3 +109,29 @@ def fetch_fred(key: str, series_id: str, start: date) -> Series:
         if o["value"] not in (".", ""):
             out.append((o["date"], float(o["value"])))
     return out
+
+
+# ── 야후 파이낸스 (국제유가 선물, 키 필요 없음) ──────────────────────
+YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/"
+
+
+def fetch_yahoo_monthly(symbol: str, start: date, end: date) -> Series:
+    """일별 종가를 받아 달마다 평균 → [(YYYY-MM-01, 월평균)]. 이번 달은 지금까지의 평균."""
+    p1 = int(datetime(start.year, start.month, start.day, tzinfo=timezone.utc).timestamp())
+    p2 = int(datetime(end.year, end.month, end.day, tzinfo=timezone.utc).timestamp()) + 86400
+    q = urllib.parse.urlencode({"period1": p1, "period2": p2, "interval": "1d"})
+    data = _get_json(f"{YAHOO_URL}{urllib.parse.quote(symbol)}?{q}")
+    res = (data.get("chart") or {}).get("result") or []
+    if not res:
+        err = (data.get("chart") or {}).get("error") or {}
+        raise SourceError(f"야후 {err.get('code', '')}: {str(err.get('description', '결과 없음'))[:200]}")
+    r = res[0]
+    off = timedelta(seconds=r.get("meta", {}).get("gmtoffset") or 0)   # 거래소(뉴욕) 날짜 기준
+    closes = ((r.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+    months: dict[str, list[float]] = {}
+    for t, v in zip(r.get("timestamp") or [], closes):
+        if v is None:
+            continue
+        d = datetime.fromtimestamp(t, timezone.utc) + off
+        months.setdefault(d.strftime("%Y-%m-01"), []).append(v)
+    return [(m, round(sum(vs) / len(vs), 4)) for m, vs in sorted(months.items())]

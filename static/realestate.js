@@ -19,7 +19,10 @@ const RE_SERIES = [
   ["conv", "전월세전환율", "#2e9e44"],       // 한국부동산원 (아파트, 시·군·구)
   ["mort_rate", "주택담보대출", "#d63a3a"],   // 한국은행 예금은행 신규취급액 금리 (전국 공통)
   ["jeonse_rate", "전세자금대출", "#2f7fc1"],
+  ["sale_outlook", "매매전망지수", "#2f6fd0"],   // KB부동산 매매·전세가격 전망지수 (공인중개사 설문, 시·도)
+  ["jeonse_outlook", "전세전망지수", "#d63a3a"],
 ];
+const RE_OUTLOOK = new Set(["sale_outlook", "jeonse_outlook"]);   // 같은 눈금(100 = 보합)에 함께 그림
 const RE_RATES = new Set(["conv", "mort_rate", "jeonse_rate"]);   // 같은 % 눈금에 함께 그림
 const RE_CONV_FROM = "2011-01-01";   // 전월세전환율 탭은 2011년 1월부터 (사용자 요청)
 const RE_DEALS = { deal_trade: "trade", deal_jeonse: "jeonse", deal_wolse: "wolse" };
@@ -30,6 +33,7 @@ const RE_SUBS = {
   khai: ["khai"],
   supplyvol: [],   // 공급물량: 차트·표 네 칸을 supply.js가 따로 그린다
   conv: ["conv", "mort_rate", "jeonse_rate"],   // 아래에 '전환율−전세금리 차이 · 월세거래비율' 차트가 하나 더 붙음
+  outlook: ["sale_outlook", "jeonse_outlook"],
 };
 const reInSub = (sid) => RE_SUBS[re.sub].includes(sid);
 // 기준선: 이 값보다 위/아래로 시장 분위기를 읽는다 (사용자가 정한 값)
@@ -43,14 +47,15 @@ const RE_TOP_ORDER = ["서울특별시", "경기도", "인천광역시", "세종
 
 const re = {
   data: null, loading: false,
-  region: "서울특별시",
+  region: null,          // 처음엔 아무 지역도 고르지 않은 상태 (사용자 요청)
   sub: "multi",          // 지금 보고 있는 하위탭
   // 탭마다 켜 둔 자료 (탭을 바꿔도 각자 기억)
-  onBy: { multi: new Set(["sale", "jeonse"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]) },
+  onBy: { multi: new Set(["sale", "jeonse"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]),
+    outlook: new Set(["sale_outlook", "jeonse_outlook"]) },
   get on() { return this.onBy[this.sub]; },
   y0: 2000, m0: 1, y1: null, m1: null,
   rebase: null,          // 매매·전세 기준점 'YYYY-MM-01' (null이면 KB 원래 기준)
-  open: new Set(["서울특별시"]),
+  open: new Set(),
 };
 
 // KB 자료(외부)에서 온 글자와 검색어를 HTML에 넣기 전에 특수문자를 바꿔 둔다
@@ -123,6 +128,7 @@ function reTree() {
 /* ── 데이터 선택 버튼 ───────────────────────────── */
 function reChips() {
   const box = document.getElementById("re-chips");
+  if (!re.region) { box.hidden = true; box.innerHTML = ""; return; }   // 지역을 고르기 전엔 버튼도 없음
   box.hidden = RE_SUBS[re.sub].length < 2;   // 선이 하나뿐이거나(구입부담) 아직 자료가 없는 탭은 버튼을 숨긴다
   box.innerHTML = RE_SERIES.filter(([sid]) => re.data.series[sid] && reInSub(sid)).map(([sid, name, color]) => {
     const src = reSource(sid, re.region), has = !!src;
@@ -167,6 +173,15 @@ const reBaseLine = {
 
 function reRender() {
   const key = re.region;
+  if (!key) {
+    // 아직 지역을 고르지 않음: 그래프 없이 안내만
+    for (const id of ["chart-re", "chart-re2", "chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    for (const id of ["re-conv2", "re-supply", "re-chart-box"]) document.getElementById(id).hidden = true;
+    document.getElementById("re-title").textContent = "지역을 골라 주세요";
+    document.getElementById("re-sub").textContent = "지역 목록에서 지역을 고르면 그래프가 나옵니다";
+    document.getElementById("re-note").textContent = "";
+    return;
+  }
   const convBox = document.getElementById("re-conv2");
   convBox.hidden = re.sub !== "conv";
   if (convBox.hidden && charts["chart-re2"]) { charts["chart-re2"].destroy(); delete charts["chart-re2"]; }
@@ -217,10 +232,12 @@ function reRender() {
     // 매매·전세는 같은 눈금, 미분양·준공후미분양도 같은 눈금(양을 비교), 나머지는 선마다 자기 눈금
     const deal = sid in RE_DEALS;
     const axis = price ? "y_price" : (sid === "unsold" || sid === "unsold_done") ? "y_unsold" : deal ? "y_deals" :
-      RE_RATES.has(sid) ? "y_rate" : `y_${sid}`;
+      RE_RATES.has(sid) ? "y_rate" : RE_OUTLOOK.has(sid) ? "y_outlook" : `y_${sid}`;
     scales[axis] = RE_RATES.has(sid)   // 전환율·금리는 모두 % 라서 한 눈금(왼쪽에 표시)
       ? { position: "left", grace: "4%", ticks: { color: css("--muted"), callback: (v) => v + "%" }, grid: { color: css("--rule") }, border: { display: false } }
-      : { display: false, grace: "4%" };
+      : RE_OUTLOOK.has(sid)   // 전망지수는 매매·전세가 같은 눈금 (0~200, 100 = 오른다·내린다 응답이 같음)
+        ? { position: "left", grace: "4%", ticks: { color: css("--muted") }, grid: { color: css("--rule") }, border: { display: false } }
+        : { display: false, grace: "4%" };
     const unit = re.data.series[sid].meta.unit === "%" ? "%" : "";
     const lab = src !== key ? `${name}(${src.split("/").pop()})` : name;   // 상위 지역 값이면 이름 옆에 표시
     if (sid === "unsold" || sid === "unsold_done") {
@@ -263,6 +280,12 @@ function reRender() {
       }));
     }
   }
+  if (re.sub === "outlook" && sets.length) {
+    // 기준선 100: 위면 '오를 것'이라는 응답이 더 많음, 아래면 '내릴 것'이 더 많음
+    const xs = sets.flatMap((d) => d.data.map((p) => p.x)).sort();
+    sets.push(line("기준", [[xs[0], 100], [xs.at(-1), 100]], alpha(css("--muted"), 0.9), {
+      yAxisID: "y_outlook", borderWidth: 1.5, borderDash: [6, 5], noHover: true, endText: "기준 100" }));
+  }
   const opts = baseOptions({ freq: "M" });
   delete opts.scales.y;
   Object.assign(opts.scales, scales);
@@ -290,6 +313,7 @@ function reRender() {
     deals: "아파트 매매·전세·월세 거래량 (국토교통부 실거래가, 계약일 기준)",
     khai: "주택구입부담지수 (한국주택금융공사 K-HAI, 분기)",
     conv: "전월세전환율과 대출 금리 (2011.01~)",
+    outlook: "KB부동산 매매·전세가격 전망지수 · 100보다 크면 '오를 것'이라는 응답이 더 많음",
   }[re.sub];
   if (re.sub === "conv") reConv2(key, from, to);
   const missing = RE_SERIES.filter(([sid]) => reInSub(sid) && re.data.series[sid] && !reSource(sid, key)).map(([, n]) => n);
@@ -302,7 +326,7 @@ function reRender() {
   const common = Object.entries(borrowed).map(([p, ns]) => ` ${ns.join("·")}은(는) 이 지역 자료가 없어 ${p} 값을 보여줍니다.`).join("") +
     (missing.length ? ` 이 지역은 ${missing.join("·")} 자료가 없습니다.` : "");
   if (!multi) {
-    const subNote = { deals: dealNote, khai: () => khaiNote(key), conv: () => convNote(key) }[re.sub];
+    const subNote = { deals: dealNote, khai: () => khaiNote(key), conv: () => convNote(key), outlook: outlookNote }[re.sub];
     document.getElementById("re-note").textContent = (subNote() + common).trim();
     return;
   }
@@ -314,6 +338,13 @@ function reRender() {
     (re.data.error ? ` ⚠ 최신 KB 자료를 받지 못해 이전 자료를 보여줍니다 (${re.data.error}).` : "") +
     unsoldNote(key) +
     (re.on.has("ktb10") && re.data.series.ktb10 ? ` 장기채금리: ${re.data.series.ktb10.meta.source}, 지역과 상관없이 전국 공통 값.` : "");
+}
+
+// 미래전망 탭 안내
+function outlookNote() {
+  return `출처: KB부동산 월간 주택 시계열(${re.data.source_file}) 매매·전세가격 전망지수. ` +
+    "전국 공인중개사에게 3개월 뒤 아파트값이 오를지 내릴지 물어 0~200으로 나타낸 값으로, 100보다 크면 '오를 것'이라는 응답이 더 많다는 뜻입니다. " +
+    "매매는 2013년 4월, 전세는 2016년 1월부터 있고, 시·도 단위(서울은 강북·강남 포함)입니다.";
 }
 
 // 전월세전환율 탭의 두 번째 차트: 전월세전환율 − 전세자금대출 금리(차이)와 월세거래비율

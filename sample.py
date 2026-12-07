@@ -96,6 +96,12 @@ def generate(today: date | None = None) -> dict[str, Series]:
         return sa, nsa
 
     raw["m1_sa"], raw["m1_nsa"] = money("2003-10", last_ym, 290_000, 0.075, 0.05)
+    raw["us_m1_sa"], raw["us_m1_nsa"] = money("1960-01", last_ym, 140, 0.06, 0.04)
+    raw["us_m2_sa"], raw["us_m2_nsa"] = money("1960-01", last_ym, 300, 0.07, 0.03)
+    raw["us_cpi_sa"], _ = money("1960-01", last_ym, 30, 0.035, 0.02)
+    raw["us_core_cpi_sa"], _ = money("1960-01", last_ym, 30, 0.03, 0.01)
+    raw["us_pce"], _ = money("1960-01", last_ym, 18, 0.03, 0.02)
+    raw["us_core_pce"], _ = money("1960-01", last_ym, 18, 0.028, 0.01)
     raw["m2_sa_new"], raw["m2_nsa_new"] = money("2003-10", last_ym, 900_000, 0.068, 0.025)
     # 구 M2 = 신 M2 + 수익증권(시간이 갈수록 비중 증가)
     for k in ("sa", "nsa"):
@@ -145,4 +151,23 @@ def generate(today: date | None = None) -> dict[str, Series]:
             base = {"attitude": 0, "risk": 15, "demand": 15}[key.split("_")[1]]
             raw[key] = [(d, round(v)) for d, v in
                         zip(quarters, _walk(rng, len(quarters), base, 7, -50, 50, 0.15, base))]
+    # 국제유가 월평균(달러/배럴): 다른 샘플 값이 바뀌지 않게 따로 난수를 쓴다
+    orng = random.Random(7)
+    wti_m, brent_m = list(_months("2000-08", cur_ym)), list(_months("2007-07", cur_ym))
+    raw["oil_wti"] = [(f"{m}-01", round(v, 2)) for m, v in
+                      zip(wti_m, _walk(orng, len(wti_m), 30, 3, 15, 140, 0.02, 70))]
+    wti = dict(raw["oil_wti"])
+    raw["oil_brent"] = [(f"{m}-01", round(wti[f"{m}-01"] + 3 + orng.gauss(0, 1), 2)) for m in brent_m]
+    # 미국 실업률(월, 1948~)·신규 실업수당청구(주간 토요일, 1967~)
+    urng = random.Random(11)
+    un_m = list(_months("1948-01", last_ym))
+    raw["us_unrate"] = [(f"{m}-01", round(v, 1)) for m, v in
+                        zip(un_m, _walk(urng, len(un_m), 4.0, 0.15, 2.5, 11.0, 0.03, 5.5))]
+    sat = date(1967, 1, 7)
+    weeks = []
+    while sat <= today:
+        weeks.append(sat.isoformat())
+        sat += timedelta(days=7)
+    raw["us_icsa"] = [(w, round(v, -3)) for w, v in
+                      zip(weeks, _walk(urng, len(weeks), 250_000, 8_000, 150_000, 700_000, 0.02, 330_000))]
     return raw

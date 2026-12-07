@@ -94,6 +94,30 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(sorted({ym for _, _, ym in calls}), ["202606", "202607"])
         self.assertEqual(st["oldest"]["trade"]["11110"], "202606")
 
+    def test_failed_cells_only_retried(self):
+        """최근 3개월 중 한 칸만 실패하면 다음 실행에서 그 칸만 다시 받고, 과거에서 빠진 칸도 그 칸만 다시."""
+        codes = {"11110": "서울특별시 종로구", "11140": "서울특별시 중구"}
+        calls, fail = [], {("11140", "202611"), ("11110", "202608")}
+
+        def fake(svc, key, code, ym):
+            calls.append((code, ym))
+            if (code, ym) in fail:
+                raise OSError("잠깐 오류")
+            return {"trade": 1}
+
+        cfg = {"datagokr_trade_key": "x"}
+        with mock.patch.object(molit, "load_codes", return_value=codes), \
+             mock.patch.object(molit, "fetch_month", side_effect=fake):
+            st = molit.update(cfg, None, max_calls=12, today=date(2026, 12, 3), log=lambda *_: None)
+            self.assertEqual(st["oldest"]["trade"]["11110"], "202609")   # 8월이 빠져 9월에서 멈춤
+            calls.clear()
+            fail.clear()
+            st = molit.update(cfg, st, max_calls=3, today=date(2026, 12, 3), log=lambda *_: None)
+        # 실패했던 최근 칸 하나 + 과거 빠진 칸 하나 + 이어서 새 칸 하나. 이미 받은 7월(종로구)은 다시 안 받음
+        self.assertEqual(sorted(calls), [("11110", "202606"), ("11110", "202608"), ("11140", "202611")])
+        self.assertEqual(st["oldest"]["trade"]["11110"], "202606")
+        self.assertNotIn("recent_at", st)
+
 
 if __name__ == "__main__":
     unittest.main()

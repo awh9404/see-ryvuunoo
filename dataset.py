@@ -14,13 +14,13 @@ import hf
 import kosis
 import sample
 from indicators import FULL_START, RAW, START, SURVEY_GROUPS, UNSOLD_REGIONS
-from sources import SourceError, fetch_ecos, fetch_fred
+from sources import SourceError, fetch_ecos, fetch_fred, fetch_yahoo_monthly
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "data.json"
 _lock = threading.Lock()
 VERBOSE = bool(os.environ.get("GITHUB_ACTIONS"))  # GitHub에서는 지표별 진행 상황을 기록
-CACHE_VERSION = 13  # 지표 구성이 바뀌면 올려서 예전 캐시를 버린다
+CACHE_VERSION = 19  # 지표 구성이 바뀌면 올려서 예전 캐시를 버린다
 
 
 # ── 수집 ────────────────────────────────────────────────────────────
@@ -39,6 +39,8 @@ def _fetch_once(spec: dict, keys: dict, today: date):
     start = FULL_START if spec.get("full") else spec.get("start", START)
     if spec["source"] == "ecos":
         pts = fetch_ecos(keys["ecos"], spec["stat"], spec["freq"], spec["item"], start, today)
+    elif spec["source"] == "yahoo":
+        pts = fetch_yahoo_monthly(spec["symbol"], start, today)
     else:
         pts = fetch_fred(keys["fred"], spec["series_id"], start)
     if spec.get("factor"):
@@ -53,6 +55,8 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     today = today or date.today()
     keys = {"ecos": (config.get("ecos_api_key") or "").strip(),
             "fred": (config.get("fred_api_key") or "").strip()}
+    # 야후(유가)는 키가 필요 없지만, 미국 자료(FRED 키)를 받을 때만 함께 받는다 (키가 없으면 전부 샘플)
+    keys["yahoo"] = "no-key" if keys["fred"] else ""
     prev_raw = (prev or {}).get("raw", {})
     prev_sample = set((prev or {}).get("sample_ids", []))
     fake = sample.generate(today)
@@ -177,7 +181,7 @@ def load_patch(path: Path) -> dict[str, float]:
 def _meta(sid: str) -> dict:
     s = RAW[sid]
     return {"name": s["name"], "unit": s["unit"], "freq": s["freq"],
-            "source": {"ecos": "한국은행 ECOS", "fred": "FRED"}[s["source"]]}
+            "source": {"ecos": "한국은행 ECOS", "fred": "FRED", "yahoo": "야후 파이낸스"}[s["source"]]}
 
 
 def build(cache: dict, today: date | None = None) -> dict:
@@ -212,6 +216,31 @@ def build(cache: dict, today: date | None = None) -> dict:
             {"name": f"{label} 전년동월비(원계열)", "unit": "%", "freq": "M", "source": calc_src}, [nsa])
         put(f"m2_mom_{basis}", calc.mom(raw[sa]),
             {"name": f"{label} 전월비(계절조정)", "unit": "%", "freq": "M", "source": calc_src}, [sa])
+
+    # ── 미국 M1·M2 (FRED): 한국과 같은 기준 (YoY 원계열, MoM 계절조정)
+    put("us_m1_yoy", calc.yoy(raw["us_m1_nsa"]),
+        {"name": "미국 M1 YoY(원계열)", "unit": "%", "freq": "M", "source": "FRED (계산)"}, ["us_m1_nsa"])
+    put("us_m1_mom", calc.mom(raw["us_m1_sa"]),
+        {"name": "미국 M1 MoM(계절조정)", "unit": "%", "freq": "M", "source": "FRED (계산)"}, ["us_m1_sa"])
+    put("us_m2_yoy", calc.yoy(raw["us_m2_nsa"]),
+        {"name": "미국 M2 YoY(원계열)", "unit": "%", "freq": "M", "source": "FRED (계산)"}, ["us_m2_nsa"])
+    put("us_m2_mom", calc.mom(raw["us_m2_sa"]),
+        {"name": "미국 M2 MoM(계절조정)", "unit": "%", "freq": "M", "source": "FRED (계산)"}, ["us_m2_sa"])
+
+    # ── 미국 CPI·근원CPI (식료품·에너지 제외) 전년동월비
+    put("us_cpi_yoy", calc.yoy(raw["us_cpi_sa"]),
+        {"name": "미국 CPI YoY(계절조정)", "unit": "%", "freq": "M", "source": "FRED (계산)"}, ["us_cpi_sa"])
+    put("us_core_cpi_yoy", calc.yoy(raw["us_core_cpi_sa"]),
+        {"name": "미국 근원CPI YoY(계절조정)", "unit": "%", "freq": "M", "source": "FRED (계산)"}, ["us_core_cpi_sa"])
+    # ── 미국 PCE·근원PCE 물가 전년동월비
+    put("us_pce_yoy", calc.yoy(raw["us_pce"]),
+        {"name": "미국 PCE YoY", "unit": "%", "freq": "M", "source": "FRED (계산)"}, ["us_pce"])
+    put("us_core_pce_yoy", calc.yoy(raw["us_core_pce"]),
+        {"name": "미국 근원PCE YoY", "unit": "%", "freq": "M", "source": "FRED (계산)"}, ["us_core_pce"])
+
+    # ── 미국 실업률(월)·신규 실업수당청구(주간), 국제유가 월평균(달러/배럴)
+    for sid in ("us_unrate", "us_icsa", "oil_wti", "oil_brent"):
+        put(sid, raw[sid], _meta(sid), [sid])
 
     # ── M1/M2 비율 (평잔 원계열)
     put("m1m2_new", calc.ratio_pct(raw["m1_nsa"], raw["m2_nsa_new"]),

@@ -158,7 +158,8 @@ def update(config: dict, state: dict | None, max_calls: int = 4000, deadline_s: 
     today = today or date.today()
     state = state if state and state.get("version") == VERSION else empty_state()
     state["errors"] = []
-    state.setdefault("recent_at", {})
+    state.pop("recent_at", None)   # 예전 방식(서비스 전체를 한 번에): 한 칸만 실패해도 매번 768칸을 다시 받았다
+    state.setdefault("recent_cells", {})
     codes = load_codes()
     now = today.strftime("%Y%m")
     active = [s for s, (_, _, k) in SERVICES.items() if (config.get(k) or "").strip()]
@@ -168,14 +169,19 @@ def update(config: dict, state: dict | None, max_calls: int = 4000, deadline_s: 
             continue
         stop_at = time.time() + deadline_s / max(1, len(active))   # 매매·전월세가 시간을 나눠 쓴다
         oldest = state["oldest"][svc]
-        # 1) 최근 3개월 (모든 지역, 12시간마다)  2) 과거: 달마다 모든 지역을 한 번씩, 최근 → 과거 순서
-        redo = time.time() - state["recent_at"].get(svc, 0) > RECENT_HOURS * 3600
-        tasks = [(c, _ym_add(now, -i)) for i in range(RECENT_MONTHS) for c in codes] if redo else []
-        n_recent = len(tasks)
+        # 1) 최근 3개월 (모든 지역, 칸마다 12시간이 지난 것만)  2) 과거: 달마다 모든 지역을 한 번씩, 최근 → 과거 순서
+        recent = {f"{c}-{_ym_add(now, -i)}" for i in range(RECENT_MONTHS) for c in codes}
+        cells = {k: v for k, v in state["recent_cells"].get(svc, {}).items() if k in recent}   # 지난 달 것은 버림
+        state["recent_cells"][svc] = cells
+        fresh_after = time.time() - RECENT_HOURS * 3600
+        tasks = [(c, _ym_add(now, -i)) for i in range(RECENT_MONTHS) for c in codes
+                 if cells.get(f"{c}-{_ym_add(now, -i)}", 0) < fresh_after]
+        have = state["counts"]["trade" if svc == "trade" else "jeonse"]
         ym = _ym_add(now, -RECENT_MONTHS)
         while ym >= start and len(tasks) < max_calls:
             for c in codes:
-                if (oldest.get(c) or "999999") > ym:   # 아직 이 달까지 못 받은 지역
+                # 아직 이 달까지 못 받은 지역. 중간에 한 칸이 빠져 멈춰 있어도 이미 받은 달은 건너뛴다
+                if (oldest.get(c) or "999999") > ym and ym not in have.get(c, {}):
                     tasks.append((c, ym))
             ym = _ym_add(ym, -1)
         tasks = tasks[:max_calls]
@@ -200,10 +206,11 @@ def update(config: dict, state: dict | None, max_calls: int = 4000, deadline_s: 
         for (c, ym), cnt in done.items():
             for k, v in cnt.items():
                 state["counts"][k].setdefault(c, {})[ym] = v
-        if redo and all(t in done for t in tasks[:n_recent]):
-            state["recent_at"][svc] = time.time()
+        got_at = time.time()
+        for c, ym in done:
+            if f"{c}-{ym}" in recent:   # 받은 칸만 '받음'으로 적는다. 실패한 칸은 다음 실행에서 그 칸만 다시
+                cells[f"{c}-{ym}"] = got_at
         # 과거 채우기 진행: 지역마다 '최근 3개월 바로 전 달부터 거꾸로 빠짐없이 받은 가장 오래된 달'
-        have = state["counts"]["trade" if svc == "trade" else "jeonse"]
         for c in codes:
             months = have.get(c, {})
             ym, first = _ym_add(now, -RECENT_MONTHS), None

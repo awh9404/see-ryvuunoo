@@ -29,6 +29,11 @@
 </header>
 
 <main id="tab-economy" role="tabpanel" aria-labelledby="tab-btn-economy">
+  <div class="re-subtabs eco-subtabs" id="eco-subtabs" role="tablist" aria-label="나라 선택">
+    <button type="button" role="tab" data-eco="kr" aria-selected="true">한국 경제지표</button>
+    <button type="button" role="tab" data-eco="us" aria-selected="false">미국 경제지표</button>
+  </div>
+  <div class="eco-pane" id="eco-kr">
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero-text">
       <h2 id="hero-title">한·미 기준금리</h2>
@@ -44,8 +49,6 @@
   <section class="tiles" aria-label="최신 값">
     <h2 class="row-title kr">한국</h2>
     <div class="tile-row" id="tiles-kr"></div>
-    <h2 class="row-title us">미국</h2>
-    <div class="tile-row" id="tiles-us"></div>
   </section>
 
   <section class="panel bond" aria-labelledby="bond-title">
@@ -87,20 +90,31 @@
     <p class="note" id="long-note"></p>
   </section>
 
-  <section class="panel money" aria-labelledby="money-title">
+  <section class="panel money" aria-labelledby="m1-title">
     <div class="panel-head">
-      <h2 id="money-title">M1·M2 증가율</h2>
+      <h2 id="m1-title">M1 (MoM &amp; YoY)</h2>
+      <div class="seg" id="m1-range" role="group" aria-label="기간">
+        <button data-y="1">1년</button><button data-y="3">3년</button><button data-y="5">5년</button><button data-y="0" class="on">전체(2004~)</button>
+      </div>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-m1" aria-label="M1 MoM과 YoY"></canvas></div>
+    <p class="note" id="m1-note"></p>
+  </section>
+
+  <section class="panel money" aria-labelledby="m2-title">
+    <div class="panel-head">
+      <h2 id="m2-title">M2 (MoM &amp; YoY)</h2>
       <div class="controls">
         <div class="seg" id="basis" role="group" aria-label="M2 기준">
-          <button data-b="new" class="on">신 M2(2026 개편)</button><button data-b="old">구 M2(수익증권 포함)</button><button data-b="both">둘 다</button>
+          <button data-b="new" class="on">신 M2(2026 개편)</button><button data-b="old">구 M2(수익증권 포함)</button>
         </div>
-        <div class="seg" id="money-kind" role="group" aria-label="증가율 종류">
-          <button data-k="yoy" class="on">전년동월비(원계열)</button><button data-k="mom">전월비(계절조정)</button>
+        <div class="seg" id="m2-range" role="group" aria-label="기간">
+          <button data-y="1">1년</button><button data-y="3">3년</button><button data-y="5">5년</button><button data-y="0" class="on">전체(2004~)</button>
         </div>
       </div>
     </div>
-    <div class="chart-box tall"><canvas id="chart-money" aria-label="M1과 M2 증가율"></canvas></div>
-    <p class="note" id="money-note"></p>
+    <div class="chart-box xtall"><canvas id="chart-m2" aria-label="M2 MoM과 YoY"></canvas></div>
+    <p class="note" id="m2-note"></p>
   </section>
 
   <section class="panel survey" aria-labelledby="survey-title">
@@ -124,6 +138,79 @@
     <div class="chart-box xtall"><canvas id="chart-fx" aria-label="원/달러 환율과 외환보유액 장기 추이"></canvas></div>
     <p class="note" id="fx-note"></p>
   </section>
+  </div>
+  <div class="eco-pane" id="eco-us" hidden>
+  <section class="tiles" aria-label="최신 값">
+    <h2 class="row-title us">미국</h2>
+    <div class="tile-row" id="tiles-us"></div>
+  </section>
+
+  <section class="panel money" aria-labelledby="us-m1-title">
+    <div class="panel-head">
+      <h2 id="us-m1-title">M1 (MoM &amp; YoY)</h2>
+      <div class="seg" id="us-m1-range" role="group" aria-label="기간">
+        <button data-y="1">1년</button><button data-y="3" class="on">3년</button><button data-y="5">5년</button><button data-y="0">전체(1960~)</button>
+      </div>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-us-m1" aria-label="미국 M1 MoM과 YoY"></canvas></div>
+    <p class="note" id="us-m1-note"></p>
+  </section>
+
+  <section class="panel money" aria-labelledby="us-m2-title">
+    <div class="panel-head">
+      <h2 id="us-m2-title">M2 (MoM &amp; YoY)</h2>
+      <div class="seg" id="us-m2-range" role="group" aria-label="기간">
+        <button data-y="1">1년</button><button data-y="3" class="on">3년</button><button data-y="5">5년</button><button data-y="0">전체(1960~)</button>
+      </div>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-us-m2" aria-label="미국 M2 MoM과 YoY"></canvas></div>
+    <p class="note" id="us-m2-note"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="us-pce-title">
+    <div class="panel-head">
+      <h2 id="us-pce-title">PCE (개인소비지출 물가지수, YoY)</h2>
+      <div class="seg" id="us-pce-range" role="group" aria-label="기간">
+        <button data-y="3">3년</button><button data-y="5">5년</button><button data-y="10">10년</button><button data-y="15" class="on">15년</button><button data-y="0">전체(1961~)</button>
+      </div>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-us-pce" aria-label="미국 PCE와 근원PCE 물가 전년동월비, 물가목표 2%"></canvas></div>
+    <p class="note" id="us-pce-note"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="us-cpi-title">
+    <div class="panel-head">
+      <h2 id="us-cpi-title">CPI (소비자물가지수, YoY)</h2>
+      <div class="seg" id="us-cpi-range" role="group" aria-label="기간">
+        <button data-y="3">3년</button><button data-y="5">5년</button><button data-y="10">10년</button><button data-y="15" class="on">15년</button><button data-y="0">전체(1961~)</button>
+      </div>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-us-cpi" aria-label="미국 CPI와 근원CPI 전년동월비"></canvas></div>
+    <p class="note" id="us-cpi-note"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="us-oil-title">
+    <div class="panel-head">
+      <h2 id="us-oil-title">국제유가 (WTI · 브렌트유, 월평균)</h2>
+      <div class="seg" id="us-oil-range" role="group" aria-label="기간">
+        <button data-y="3">3년</button><button data-y="5">5년</button><button data-y="10">10년</button><button data-y="15" class="on">15년</button><button data-y="0">전체(2000~)</button>
+      </div>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-us-oil" aria-label="WTI와 브렌트유 월평균 가격"></canvas></div>
+    <p class="note" id="us-oil-note"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="us-job-title">
+    <div class="panel-head">
+      <h2 id="us-job-title">실업 (실업률 · 신규 실업수당청구)</h2>
+      <div class="seg" id="us-job-range" role="group" aria-label="기간">
+        <button data-y="1">1년</button><button data-y="3" class="on">3년</button><button data-y="5">5년</button><button data-y="10">10년</button><button data-y="0">전체(1967~)</button>
+      </div>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-us-job" aria-label="미국 실업률과 주간 신규 실업수당청구 건수"></canvas></div>
+    <p class="note" id="us-job-note"></p>
+  </section>
+  </div>
 </main>
 
 <main id="tab-realestate" class="re" role="tabpanel" aria-labelledby="tab-btn-realestate" hidden>
@@ -149,6 +236,7 @@
       <button type="button" role="tab" data-sub="khai" aria-selected="false">구입부담</button>
       <button type="button" role="tab" data-sub="supplyvol" aria-selected="false">공급물량</button>
       <button type="button" role="tab" data-sub="conv" aria-selected="false">전월세전환율</button>
+      <button type="button" role="tab" data-sub="outlook" aria-selected="false">미래전망</button>
     </div>
     <div class="re-chips" id="re-chips" role="group" aria-label="보여줄 데이터"></div>
     <div class="re-head">

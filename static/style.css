@@ -199,6 +199,9 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
 .re-path { color: var(--muted); font-size: .78rem; margin-left: 4px; }
 
 .re-main { min-height: 70vh; }
+/* 경제지표 탭 안의 한국 / 미국 고르기 (부동산 하위탭과 같은 모양) */
+.eco-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.eco-subtabs { margin: 0 0 -8px; }
 /* 부동산 하위탭 (멀티차트 / 거래량 / 구입부담) */
 .re-subtabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rule); margin: -4px 0 14px; }
 .re-subtabs button {
