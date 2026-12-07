@@ -286,6 +286,13 @@ function reRender() {
     sets.push(line("기준", [[xs[0], 100], [xs.at(-1), 100]], alpha(css("--muted"), 0.9), {
       yAxisID: "y_outlook", borderWidth: 1.5, borderDash: [6, 5], noHover: true, endText: "기준 100" }));
   }
+  // 멀티차트·거래량: 눈금을 모두 숨기면 가로 눈금선이 없어 허전하므로, 대표 눈금(매매·전세 지수 / 거래량) 하나의
+  // 가로선만 그린다 (숫자는 숨김). 이미 보이는 눈금(%)이 있으면 그 가로선이 있으니 그대로 둔다.
+  if ((re.sub === "multi" || re.sub === "deals") && !Object.values(scales).some((s) => s.display !== false)) {
+    const main = ["y_price", "y_deals"].find((k) => scales[k]) || Object.keys(scales)[0];
+    if (main) Object.assign(scales[main], { display: true, ticks: { display: false }, border: { display: false },
+      grid: { color: css("--rule"), drawTicks: false } });
+  }
   const opts = baseOptions({ freq: "M" });
   delete opts.scales.y;
   Object.assign(opts.scales, scales);

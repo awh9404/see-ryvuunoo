@@ -208,7 +208,8 @@ function renderHero() {
            { unit: "%", stepped: true, fill: { target: 1, above: alpha(kc, 0.16), below: alpha(uc, 0.14) } }),
       line("미국 기준금리(상단)", up.points, uc, { unit: "%", stepped: true }),
     ] },
-    options: baseOptions({ freq: "D", yUnit: "%" }),
+    options: withEvents(baseOptions({ freq: "D", yUnit: "%" })),
+    plugins: [eventLines],
   });
 }
 
@@ -272,10 +273,11 @@ function renderBond() {
   // 쌓는 칸은 scales에 적힌 순서의 반대로 위에서부터 놓이므로, 막대(y1)를 먼저 적어 아래로 보낸다
   opts.scales = { x: opts.scales.x, y1: opts.scales.y1, y: opts.scales.y };
   opts.layout = { padding: { right: 96 } };
+  withEvents(opts);
 
   if (charts["chart-bond"]) charts["chart-bond"].destroy();
   charts["chart-bond"] = new Chart(document.getElementById("chart-bond"),
-    { type: "line", data: { datasets: sets }, options: opts, plugins: [endLabels] });
+    { type: "line", data: { datasets: sets }, options: opts, plugins: [endLabels, eventLines] });
   const k = kr.at(-1), u = us.at(-1), g = gap.at(-1);
   $("#bond-note").textContent =
     `최신 한국 ${fmt(k[1], "%")}(${fmtDate(k[0], "D")}), 미국 ${fmt(u[1], "%")}(${fmtDate(u[0], "D")}). ` +
@@ -302,9 +304,7 @@ function renderFx() {
   opts.scales.y.ticks.callback = (v) => v.toLocaleString("ko-KR") + "원";
   opts.scales.y1.ticks.callback = (v) => v.toLocaleString("ko-KR") + "억$";
   opts.scales.y1.beginAtZero = true;
-  opts.layout = { padding: { top: 34 } };
-  opts.plugins.legend.position = "bottom";
-  opts.plugins.eventLines = { events: EVENTS, rule: css("--muted"), muted: css("--muted"), ink: css("--ink") };
+  withEvents(opts);
   if (charts["chart-fx"]) charts["chart-fx"].destroy();
   charts["chart-fx"] = new Chart(document.getElementById("chart-fx"),
     { type: "line", data: { datasets: sets }, options: opts, plugins: [eventLines] });
@@ -326,7 +326,8 @@ function coverage(id) {
 const MOM_COLOR = "#e0525e", YOY_COLOR = "#3d7be0";
 function renderMoney() {
   // id: 그래프, name: 선 이름 앞부분, momId·yoyId: 자료, y: 기간(년, 0 = 전체)
-  const one = (id, name, momId, yoyId, y) => {
+  // events: 사건 세로선 (한국만)
+  const one = (id, name, momId, yoyId, y, events = false) => {
     const mom = lastYears(S(momId).points, y);
     const yoy = lastYears(S(yoyId).points, y);
     const sets = [
@@ -356,14 +357,16 @@ function renderMoney() {
     }
     // 선 끝 이름표 자리 (이름표 길이에 맞춤)
     opts.layout = { padding: { right: Math.max(...sets.map((d) => d.endText.length)) * 7.5 + 14 } };
+    if (events) withEvents(opts);
     if (charts[id]) charts[id].destroy();
-    charts[id] = new Chart(document.getElementById(id), { type: "line", data: { datasets: sets }, options: opts, plugins: [endLabels] });
+    charts[id] = new Chart(document.getElementById(id), { type: "line", data: { datasets: sets }, options: opts,
+      plugins: events ? [endLabels, eventLines] : [endLabels] });
   };
   const how = "빨간 선은 MoM(전월비, 계절조정계열, 왼쪽 눈금), 파란 선은 YoY(전년동월비, 원계열, 오른쪽 눈금)입니다.";
-  one("chart-m1", "M1", "m1_mom", "m1_yoy", state.m1Years);   // M1은 개편 대상이 아니라 하나뿐
+  one("chart-m1", "M1", "m1_mom", "m1_yoy", state.m1Years, true);   // M1은 개편 대상이 아니라 하나뿐
   $("#m1-note").textContent = `전체 자료: MoM ${coverage("m1_mom")}, YoY ${coverage("m1_yoy")}. ${how}`;
   const b = state.basis;
-  one("chart-m2", `${BASIS_LABEL[b]} M2`, `m2_mom_${b}`, `m2_yoy_${b}`, state.m2Years);
+  one("chart-m2", `${BASIS_LABEL[b]} M2`, `m2_mom_${b}`, `m2_yoy_${b}`, state.m2Years, true);
   $("#m2-note").textContent = `전체 자료: MoM ${coverage(`m2_mom_${b}`)}, YoY ${coverage(`m2_yoy_${b}`)}. ${how}` +
     " 신 M2는 2026.1 개편으로 수익증권을 뺀 값, 구 M2는 수익증권을 포함한 기존 기준.";
   // 미국 (FRED): 한국과 같은 모양·같은 기준
@@ -492,6 +495,14 @@ function renderUsJob() {
     "회색 구간은 코로나 팬데믹 경기침체(2020.02~04)입니다.";
 }
 
+/* 한국 차트 공통: 사건 세로선 켜기 (위쪽은 사건 이름 자리, 범례는 아래로) */
+function withEvents(opts, extra = {}) {
+  opts.layout = { ...(opts.layout || {}), padding: { ...((opts.layout || {}).padding || {}), top: 34 } };
+  opts.plugins.legend.position = "bottom";
+  opts.plugins.eventLines = { events: EVENTS, rule: css("--muted"), muted: css("--muted"), ink: css("--ink"), ...extra };
+  return opts;
+}
+
 /* 사건 세로선 + 통계 기준 변경선을 그리는 Chart.js 플러그인 */
 const eventLines = {
   id: "eventLines",
@@ -508,7 +519,11 @@ const eventLines = {
       const y = a.top - (i % 2 ? 4 : 20);  // 가까운 사건끼리 겹치지 않게 두 줄로 번갈아
       ctx.fillStyle = opts.muted;
       // 좁은 화면(휴대폰 등)에서는 글자가 겹치므로 연도만
-      ctx.fillText(a.right - a.left < 700 ? d.slice(0, 4) : `${d.slice(0, 4)} ${name}`, px, y);
+      const text = a.right - a.left < 700 ? d.slice(0, 4) : `${d.slice(0, 4)} ${name}`;
+      // 그래프 양 끝 가까운 사건은 이름이 캔버스 밖으로 잘리지 않게 안쪽으로 붙인다
+      const half = ctx.measureText(text).width / 2;
+      const tx = Math.min(Math.max(px, half + 2), chart.width - half - 2);
+      ctx.fillText(text, tx, y);
     });
     if (opts.breakAt) {
       const px = x.getPixelForValue(new Date(opts.breakAt).getTime());
@@ -539,9 +554,7 @@ function renderLong() {
     sets.push(line("서울 아파트 매매지수 (오른쪽)", h, ink, { unit: "", borderWidth: 2, yAxisID: "y1" }));
   }
   const opts = baseOptions({ freq: "M", y1: state.longHouse, yUnit: "%", y1Unit: "" });
-  opts.layout = { padding: { top: 34 } };
-  opts.plugins.legend.position = "bottom";  // 위쪽은 사건 이름 자리
-  opts.plugins.eventLines = { events: EVENTS, breakAt: s.break_at, rule: css("--muted"), muted: css("--muted"), ink };
+  withEvents(opts, { breakAt: s.break_at });
   if (charts["chart-long"]) charts["chart-long"].destroy();
   charts["chart-long"] = new Chart(document.getElementById("chart-long"),
     { type: "line", data: { datasets: sets }, options: opts, plugins: [eventLines] });
@@ -573,7 +586,7 @@ function renderSurvey() {
   const opts = baseOptions({ freq: "Q" });
   const ink = css("--ink"), rule = css("--rule");
   opts.scales.y.grid.color = (ctx) => (ctx.tick.value === 0 ? ink : rule);
-  draw("chart-survey", { data: { datasets: sets }, options: opts });
+  draw("chart-survey", { data: { datasets: sets }, options: withEvents(opts), plugins: [eventLines] });
 }
 
 /* ── 주담대 ───────────────────────────────────────── */
@@ -586,7 +599,7 @@ function renderMortgage() {
          { unit: "%p", yAxisID: "y1", borderWidth: 2.4 }),
   ];
   const opts = baseOptions({ freq: "M", y1: true, yUnit: "%", y1Unit: "%p" });
-  draw("chart-mortgage", { data: { datasets: sets }, options: opts });
+  draw("chart-mortgage", { data: { datasets: sets }, options: withEvents(opts), plugins: [eventLines] });
 }
 
 /* ── 선 끝 꼬리표 ─────────────────────────────────── */
