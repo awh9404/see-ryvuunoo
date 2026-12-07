@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15     # 데이터 서버가 응답 없이 붙잡고 있으면 15분 뒤 포기 (기존 사이트는 그대로)
+    timeout-minutes: 25     # 데이터 서버가 응답 없이 붙잡고 있으면 25분 뒤 포기 (기존 사이트는 그대로). 한국 사이트 다시 시도 시간 포함
     env:
       TZ: Asia/Seoul
     steps:

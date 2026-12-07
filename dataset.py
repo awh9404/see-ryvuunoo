@@ -123,12 +123,14 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_pop", "name": "주민등록인구(행정안전부)", "message": msg})
     # 주택금융공사 주택구입부담지수(K-HAI, 시·도, 분기): 키 필요 없음. 실패하면 이전 값을 유지
+    # 키가 하나도 없을 때(샘플 화면·테스트)는 받지 않는다 (테스트가 인터넷에 나가 느려지지 않게)
     hf_data = (prev or {}).get("hf")
-    try:
-        hf_data = {"khai": hf.fetch_khai(today.year)}
-    except Exception as e:  # noqa: BLE001
-        msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
-        errors.append({"id": "hf_khai", "name": "주택구입부담지수(주택금융공사)", "message": msg})
+    if keys["ecos"] or keys["fred"]:
+        try:
+            hf_data = {"khai": hf.fetch_khai(today.year)}
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "hf_khai", "name": "주택구입부담지수(주택금융공사)", "message": msg})
     return {"fetched_at": time.time(), "raw": raw, "sample_ids": sample_ids, "errors": errors,
             "kosis": kosis_data, "hf": hf_data, "conv": conv_data,
             "supply": supply_data, "population": pop_data}
