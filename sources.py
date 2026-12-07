@@ -19,6 +19,15 @@ class SourceError(Exception):
     pass
 
 
+def net_reason(e: Exception) -> str:
+    """접속 오류의 실제 이유 (예: 'URLError: timed out'). 'URLError'만 나오면 뭐가 문제였는지 알 수 없어서."""
+    detail = getattr(e, "reason", None) or str(e)
+    return f"{type(e).__name__}: {str(detail)[:120]}" if detail else type(e).__name__
+
+
+NET_TRIES = 3   # 한국 사이트는 GitHub(미국) 서버에서 가끔 접속이 끊기므로 몇 번 다시 시도
+
+
 def _get_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:

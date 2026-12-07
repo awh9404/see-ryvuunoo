@@ -9,10 +9,11 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.parse
 import urllib.request
 
-from sources import SourceError
+from sources import NET_TRIES, SourceError, net_reason
 
 URL = "https://houstat.hf.go.kr/research/portal/theme/themeStatPage.do"
 STATBL = "T186503126543136"
@@ -27,11 +28,14 @@ def _post(params: list) -> dict:
     req = urllib.request.Request(URL, data=urllib.parse.urlencode(params).encode(), headers={
         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         "X-Requested-With": "XMLHttpRequest", "User-Agent": "Mozilla/5.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return json.loads(r.read().decode("utf-8"))
-    except Exception as e:  # noqa: BLE001
-        raise SourceError(f"주택금융통계 접속 실패: {type(e).__name__}") from None
+    for i in range(NET_TRIES):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001 — 접속 실패는 잠깐 쉬었다가 다시
+            if i == NET_TRIES - 1:
+                raise SourceError(f"주택금융통계 접속 실패({NET_TRIES}번 시도): {net_reason(e)}") from None
+            time.sleep(5 * (i + 1))
 
 
 def parse(rows: list) -> dict:
