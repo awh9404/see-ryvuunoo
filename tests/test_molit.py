@@ -134,6 +134,42 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(st["oldest"]["trade"]["11110"], "202606")
         self.assertNotIn("recent_at", st)
 
+    def test_outage_stops_instead_of_spinning(self):
+        codes = {f"11{i:03d}": "서울특별시 종로구" for i in range(100)}
+        calls = []
+
+        def fake(svc, key, code, ym):
+            calls.append(1)
+            raise OSError("timed out")
+
+        with mock.patch.object(molit, "load_codes", return_value=codes),              mock.patch.object(molit, "fetch_month", side_effect=fake):
+            st = molit.update({"datagokr_trade_key": "x"}, None, max_calls=1000, workers=1,
+                              today=date(2026, 12, 3), log=lambda *_: None)
+        self.assertEqual(len(calls), molit.FAIL_STREAK)
+        self.assertTrue(any("연달아 실패" in e for e in st["errors"]))
+
+    def test_daily_limit_429_stops_at_once(self):
+        import io
+        import urllib.error
+        calls = []
+
+        def fake_urlopen(url, timeout=None):
+            calls.append(1)
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(
+                b'{"OpenAPI_ServiceResponse":{"cmmMsgHeader":{"errMsg":"LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR"}}}'))
+
+        with mock.patch.object(molit.urllib.request, "urlopen", side_effect=fake_urlopen),              mock.patch.object(molit.time, "sleep") as slept:
+            with self.assertRaises(molit.LimitReached):
+                molit._open("http://x")
+        self.assertEqual(len(calls), 1)
+        slept.assert_not_called()
+
+    def test_empty_response_is_not_limit(self):
+        # 빈 응답 하나로 그 시간 받기를 통째로 멈추지 않는다 (그 칸만 다음에 다시)
+        with mock.patch.object(molit, "_open", return_value=b""):
+            with self.assertRaises(ValueError):
+                molit.fetch_month("trade", "k", "11110", "202611")
+
 
 if __name__ == "__main__":
     unittest.main()

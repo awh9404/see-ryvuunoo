@@ -1,0 +1,223 @@
+import json
+import unittest
+from datetime import date
+from unittest import mock
+
+import kapt
+
+
+def ok_body(item):
+    return json.dumps({"response": {"header": {"resultCode": "00"}, "body": {"item": item}}})
+
+
+class ParseTest(unittest.TestCase):
+    def test_normal(self):
+        self.assertEqual(kapt.parse(ok_body({"kaptCode": "A1"}))["item"]["kaptCode"], "A1")
+
+    def test_server_hiccup_is_transient(self):
+        body = json.dumps({"OpenAPI_ServiceResponse": {"cmmMsgHeader": {"errMsg": "HTTP_ERROR", "returnReasonCode": "04"}}})
+        with self.assertRaises(kapt.Transient):
+            kapt.parse(body)
+
+    def test_daily_limit(self):
+        body = "<OpenAPI_ServiceResponse><errMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR</errMsg></OpenAPI_ServiceResponse>"
+        with self.assertRaises(kapt.LimitReached):
+            kapt.parse(body)
+
+
+class CountTest(unittest.TestCase):
+    def test_households_uses_ho_only_when_da_empty(self):
+        self.assertEqual(kapt.households({"da": 450, "ho": 546}), 450)   # 호수에 상가가 섞인 단지
+        self.assertEqual(kapt.households({"da": 0, "ho": 4470}), 4470)   # 세대수 칸이 빈 대단지
+
+    def test_monthly_rules(self):
+        state = {"codes": {}, "info": {
+            "A": {"bjd": "2626010800", "use": "20231129", "da": 0, "ho": 4470, "kind": "아파트", "sale": "혼합"},
+            "B": {"bjd": "2626010800", "use": "20231105", "da": 100, "ho": 100, "kind": "주상복합", "sale": "임대"},
+            "C": {"bjd": "2626010800", "use": "20231101", "da": 260, "ho": 260, "kind": "도시형 생활주택(아파트)", "sale": "임대"},
+            "D": {"bjd": "2626010800", "use": "20231101", "da": 30, "ho": 30, "kind": "연립주택", "sale": "분양"},
+            "E": {"bjd": "2611010100", "use": "20240102", "da": 50, "ho": 50, "kind": "아파트", "sale": "분양"},
+        }}
+        self.assertEqual(kapt.monthly(state), {"26260": {"2023-11": 4570}, "26110": {"2024-01": 50}})
+
+
+class OutputTest(unittest.TestCase):
+    NAMES = {"26350": "부산광역시 해운대구", "26290": "부산광역시 남구"}
+
+    def state(self, info, codes=None):
+        return {"codes": codes or {c: r["bjd"] for c, r in info.items()}, "info": info}
+
+    def out(self, state, plan, today=date(2026, 12, 7)):
+        with mock.patch.object(kapt, "load_names", return_value=self.NAMES):
+            return kapt.output(state, plan, today=today)
+
+    def test_sums_by_year_and_sido(self):
+        s = self.state({
+            "A": {"bjd": "2635010100", "use": "20230510", "da": 100, "ho": 100, "kind": "아파트", "name": "가"},
+            "B": {"bjd": "2629010100", "use": "20231229", "da": 0, "ho": 2834, "kind": "아파트", "name": "나"},
+        })
+        o = self.out(s, [])["series"]
+        i = 2023 - kapt.FROM_YEAR
+        self.assertEqual(o["부산광역시/해운대구"]["actual"][i], 100)
+        self.assertEqual(o["부산광역시"]["actual"][i], 2934)
+
+    def test_hides_sgg_not_fully_downloaded(self):
+        s = self.state({"A": {"bjd": "2635010100", "use": "20230510", "da": 100, "kind": "아파트", "name": "가"}},
+                       codes={"A": "2635010100", "Z": "2629010100"})   # 남구 단지 Z는 아직 못 받음
+        o = self.out(s, [])["series"]
+        self.assertIn("부산광역시/해운대구", o)
+        self.assertNotIn("부산광역시/남구", o)
+        self.assertNotIn("부산광역시", o)    # 시·도 합계도 아직 안 냄
+
+    def test_ignores_complex_dropped_from_list(self):
+        # 목록에서 빠진 옛 단지 코드(코드가 바뀐 단지 등)는 세지 않는다
+        info = {"A": {"bjd": "2635010100", "use": "20230510", "da": 100, "kind": "아파트", "name": "가"},
+                "OLD": {"bjd": "2635010100", "use": "20230510", "da": 100, "kind": "아파트", "name": "가"}}
+        o = self.out(self.state(info, codes={"A": "2635010100"}), [])["series"]
+        self.assertEqual(o["부산광역시/해운대구"]["actual"][2023 - kapt.FROM_YEAR], 100)
+
+    def test_plan_skips_complex_already_in_kapt(self):
+        s = self.state({"A": {"bjd": "2635010100", "use": "20260929", "da": 1067, "ho": 1067, "kind": "아파트",
+                              "name": "중흥S클래스 에코델타시티"}})
+        plan = [
+            {"sgg": "26350", "ym": "2026-11", "n": 1067, "name": "에코델타시티중흥S-클래스(16BL)"},   # 이미 승인 → 빼야 함
+            {"sgg": "26350", "ym": "2026-12", "n": 2205, "name": "해링턴 마레"},
+            {"sgg": "26350", "ym": "2027-03", "n": 500, "name": "새 단지"},
+            {"sgg": "26350", "ym": "2026-05", "n": 300, "name": "오래된 예정"},   # 3달보다 지난 예정은 안 씀
+        ]
+        o = self.out(s, plan)
+        d = o["series"]["부산광역시/해운대구"]
+        i = 2026 - kapt.FROM_YEAR
+        self.assertEqual((d["actual"][i], d["plan"][i]), (1067, 2205))
+        self.assertEqual(d["plan"][i + 1], 500)
+        self.assertEqual(o["plan_until"], "2027-03")
+
+
+class UpdateTest(unittest.TestCase):
+    def setUp(self):
+        self.p = mock.patch.object(kapt, "GAP_S", 0)
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+
+    def test_resumes_only_missing(self):
+        state = kapt.empty_state()
+        state.update(list_at="2026-12-07", codes={"A": "1", "B": "2"},
+                     info={"A": {"use": "20200101"}})
+        asked = []
+
+        def fake_get(url, params, key):
+            asked.append(params["kaptCode"])
+            return {"item": {"kaptCode": params["kaptCode"], "kaptUsedate": "20210101", "kaptdaCnt": 10}}
+
+        with mock.patch.object(kapt, "_get", fake_get):
+            s = kapt.update("k", state, today=date(2026, 12, 8), log=lambda m: None)
+        self.assertEqual(asked, ["B"])
+        self.assertEqual(s["info"]["B"]["da"], 10)
+
+    def test_stops_at_daily_limit(self):
+        state = kapt.empty_state()
+        state.update(list_at="2026-12-07", codes={c: "1" for c in "ABC"})
+        calls = []
+
+        def fake_get(url, params, key):
+            calls.append(1)
+            raise kapt.LimitReached("한도")
+
+        with mock.patch.object(kapt, "_get", fake_get):
+            kapt.update("k", state, today=date(2026, 12, 8), log=lambda m: None)
+        self.assertEqual(len(calls), 1)
+
+    def test_stops_after_failure_streak(self):
+        state = kapt.empty_state()
+        state.update(list_at="2026-12-07", codes={f"C{i}": "1" for i in range(50)})
+
+        def fake_get(url, params, key):
+            raise kapt.Transient("x")
+
+        with mock.patch.object(kapt, "_get", fake_get):
+            s = kapt.update("k", state, today=date(2026, 12, 8), log=lambda m: None)
+        # 15개에서 멈추고, 서버 탓이므로 단지 실패 횟수는 되돌린다
+        self.assertEqual(s["fail"], {})
+        self.assertEqual(len(kapt.todo(s)), 50)
+
+    def test_daily_limit_as_429_stops_at_once(self):
+        # 하루 한도 초과가 429로 와도 '너무 빠름'으로 알고 기다리며 헛돌지 않고 바로 멈춘다
+        import io
+        import urllib.error
+        body = json.dumps({"OpenAPI_ServiceResponse": {"cmmMsgHeader": {
+            "errMsg": "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "returnReasonCode": "22"}}}).encode()
+        calls = []
+
+        def fake_open(url, timeout):
+            calls.append(url)
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(body))
+
+        with mock.patch("urllib.request.urlopen", fake_open), mock.patch.object(kapt.time, "sleep") as slept:
+            with self.assertRaises(kapt.LimitReached):
+                kapt._get(kapt.INFO_URL, {"kaptCode": "A"}, "k")
+        self.assertEqual(len(calls), 1)
+        slept.assert_not_called()
+
+    def test_rate_429_still_retries(self):
+        # 본문에 한도 문구가 없는 429(잠깐 너무 빨리 부름)는 쉬었다가 다시 부른다
+        import io
+        import urllib.error
+        calls = []
+
+        class R:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return ok_body({"kaptCode": "A"}).encode()
+
+        def fake_open(url, timeout):
+            calls.append(url)
+            if len(calls) == 1:
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(b"API rate limit exceeded"))
+            return R()
+
+        with mock.patch("urllib.request.urlopen", fake_open), mock.patch.object(kapt.time, "sleep"):
+            self.assertEqual(kapt._get(kapt.INFO_URL, {"kaptCode": "A"}, "k")["item"]["kaptCode"], "A")
+        self.assertEqual(len(calls), 2)
+
+    def test_gives_up_after_many_days(self):
+        # 여러 날 계속 실패한 단지는 포기: 더 부르지 않고, 그 구는 '다 받음'으로 친다
+        state = kapt.empty_state()
+        state.update(list_at="2026-12-07", codes={"A": "2635010100", "B": "2635010100"},
+                     info={"A": {"bjd": "2635010100"}}, fail={"B": kapt.GIVE_UP})
+        self.assertEqual(kapt.todo(state), [])
+        self.assertIn("26350", kapt.complete_sgg(state))
+        self.assertEqual(kapt.progress(state)["포기"], 1)
+        self.assertEqual(kapt.progress(state)["남음"], 0)
+
+    def test_list_failure_keeps_old_list(self):
+        state = kapt.empty_state()
+        state.update(list_at="2026-11-01", codes={"A": "1", "B": "1"}, info={})
+        with mock.patch.object(kapt, "fetch_list", side_effect=kapt.LimitReached("한도")), \
+                mock.patch.object(kapt, "_get", return_value={"item": {"kaptCode": "x"}}):
+            s = kapt.update("k", state, today=date(2026, 12, 8), log=lambda m: None)
+        self.assertEqual(set(s["codes"]), {"A", "B"})
+        self.assertEqual(s["list_at"], "2026-11-01")   # 다음에 다시 받아 보게 날짜는 그대로
+        self.assertEqual(set(s["info"]), {"A", "B"})
+
+    def test_much_shorter_list_is_ignored(self):
+        state = kapt.empty_state()
+        state.update(list_at="2026-11-01", codes={f"C{i}": "1" for i in range(100)},
+                     info={f"C{i}": {} for i in range(100)})
+        with mock.patch.object(kapt, "fetch_list", return_value={"C1": "1"}):
+            s = kapt.update("k", state, today=date(2026, 12, 8), log=lambda m: None)
+        self.assertEqual(len(s["codes"]), 100)
+
+    def test_refreshes_old_list(self):
+        state = kapt.empty_state()
+        state.update(list_at="2026-11-01", codes={"A": "1"}, info={"A": {}})
+        with mock.patch.object(kapt, "fetch_list", return_value={"A": "1", "N": "2"}), \
+                mock.patch.object(kapt, "_get", return_value={"item": {"kaptCode": "N"}}):
+            s = kapt.update("k", state, today=date(2026, 12, 8), log=lambda m: None)
+        self.assertEqual(s["list_at"], "2026-12-08")
+        self.assertIn("N", s["info"])
+
+
+if __name__ == "__main__":
+    unittest.main()

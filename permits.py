@@ -59,24 +59,36 @@ def _throttle():
         time.sleep(wait)
 
 
+LIMIT_WORDS = (b"LIMITED_NUMBER_OF_SERVICE_REQUESTS", b"SERVICE_KEY_IS_NOT_REGISTERED", b"SERVICE_ACCESS_DENIED")
+FAIL_STREAK = 20        # 한 API가 이만큼 연달아 실패하면(서버 점검·먹통) 이번 실행은 그 API를 그만 — 헛돌지 않게
+
+
 def _open(url: str) -> bytes:
     too_many = 0
-    for i in range(4):
+    for i in range(3):
         _throttle()
         try:
-            with urllib.request.urlopen(url, timeout=60) as r:
+            with urllib.request.urlopen(url, timeout=30) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
+            try:
+                body = e.read()
+            except Exception:  # noqa: BLE001
+                body = b""
+            if any(w in body for w in LIMIT_WORDS):   # 하루 한도 초과도 429로 온다 → 본문을 보고 바로 그만
+                raise LimitReached("하루 호출 한도 초과") from None
             if e.code == 429:
-                # 호출 한도 초과(Too Many Requests). 두 번 연달아 거절되면 이 API는 이번 실행에서 그만
-                # (예전처럼 계속 다시 시도하면 작업자가 모두 여기에 묶여 다른 API까지 멈춘다)
+                # 본문에 한도 문구가 없는 429 = 잠깐 너무 빨리 부름 → 쉬었다가 다시. 계속되면 이번 실행은 그만
                 too_many += 1
-                if too_many >= 2:
-                    raise LimitReached("429 호출 한도 초과") from e
-            elif e.code not in (500, 502, 503, 504):
-                raise Transient(f"HTTP {e.code}") from e
-        except OSError:
-            pass
+                if too_many >= 3:
+                    raise LimitReached("429 요청이 너무 잦음") from None
+                time.sleep(10 * too_many)
+                continue
+            if e.code not in (500, 502, 503, 504):
+                raise Transient(f"HTTP {e.code}") from None
+        except OSError as e:
+            if i == 2:
+                raise Transient(f"응답 없음 ({type(e).__name__})") from None
         time.sleep(3 * (i + 1))
     raise Transient("응답 없음")
 
@@ -187,8 +199,9 @@ def fetch_dong(svc: str, key: str, sgg: str, bjd: str) -> list[list]:
         q = urllib.parse.urlencode({"serviceKey": key, "sigunguCd": sgg, "bjdongCd": bjd,
                                     "pageNo": page, "numOfRows": 100, "_type": "json"})
         for i in range(3):   # 빈 응답이 가끔 섞여 와서 몇 번 다시
+            raw = _open(URL.format(svc=name, op=op) + "?" + q)   # 응답이 아예 없으면 _open이 이미 3번 해 봤으므로 바로 넘긴다
             try:
-                total, items = _parse(_open(URL.format(svc=name, op=op) + "?" + q))
+                total, items = _parse(raw)
                 break
             except Transient:
                 if i == 2:
@@ -229,6 +242,10 @@ def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: flo
     stop_at = time.time() + deadline_s
     got: dict[tuple, list] = {}
     fails = [0]
+    streak = {svc: 0 for svc in SERVICES}
+    first_err: list[str] = []
+    lk = threading.Lock()
+    label = {"h": "주택인허가", "a": "건축인허가"}
 
     def work(t):
         svc, s, b = t
@@ -236,12 +253,22 @@ def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: flo
             return
         try:
             got[t] = fetch_dong(svc, key, s, b)
+            with lk:
+                streak[svc] = 0
         except LimitReached as e:
-            if not stops[svc].is_set():
-                stops[svc].set()
-                state["errors"].append(f"{'주택인허가' if svc == 'h' else '건축인허가'}: {e}")
-        except Exception:  # noqa: BLE001 — 그 동만 다음에 다시
-            fails[0] += 1
+            with lk:
+                if not stops[svc].is_set():
+                    stops[svc].set()
+                    state["errors"].append(f"{label[svc]}: {e}")
+        except Exception as e:  # noqa: BLE001 — 그 동만 다음에 다시
+            with lk:
+                fails[0] += 1
+                streak[svc] += 1
+                first_err[:] = first_err or [f"{type(e).__name__} {str(e)[:80]}"]
+                if streak[svc] >= FAIL_STREAK and not stops[svc].is_set():
+                    # 연달아 실패 = 서버 점검·먹통 → 25분 내내 헛돌지 않고 다음 실행에 다시
+                    stops[svc].set()
+                    state["errors"].append(f"{label[svc]}: {streak[svc]}동 연달아 실패해서 멈춤 (서버 점검?) {first_err[0]}")
 
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -252,6 +279,7 @@ def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: flo
         state["done"][svc][f"{s}-{b}"] = stamp
     state["recs"] = {k: v for k, v in state["recs"].items() if v["h"] or v["a"]}   # 빈 동은 저장하지 않음
     log(f"  세움터 인허가: {len(got)}/{len(tasks)}동 받음, 일시 오류 {fails[0]} ({time.time() - t0:.0f}초)"
+        + (f" 예: {first_err[0]}" if first_err else "")
         + (f", 멈춤: {'; '.join(state['errors'])}" if state["errors"] else ""))
     state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     return state

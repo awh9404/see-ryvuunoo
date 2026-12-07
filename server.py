@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import dataset
+import kapt
 import kb
 import molit
 import permits
@@ -79,6 +80,14 @@ class Handler(BaseHTTPRequestHandler):
             permits.refresh_in_background(float(load_config().get("cache_hours", 6)))
             st = permits.load_cache()
             data = permits.output(st) if st else {"series": {}, "errors": ["아직 받은 인허가 자료가 없습니다 (받는 중)"]}
+            self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
+
+        if url.path == "/api/ipju":
+            # 입주물량: K-apt 단지 받기는 따로(kapt.py) 돌고, 여기서는 받은 만큼 화면용으로만 바꾼다
+            st = kapt.load_cache()
+            data = kapt.output(st) if st else {"series": {}, "errors": ["아직 받은 K-apt 단지 자료가 없습니다"]}
             self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
                        "application/json; charset=utf-8")
             return

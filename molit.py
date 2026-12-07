@@ -59,15 +59,26 @@ def _throttle():
         time.sleep(wait)
 
 
+LIMIT_WORDS = (b"LIMITED_NUMBER_OF_SERVICE_REQUESTS", b"SERVICE_KEY_IS_NOT_REGISTERED", b"SERVICE_ACCESS_DENIED")
+FAIL_STREAK = 30          # 받기가 이만큼 연달아 실패하면(서버 점검·먹통) 이번 실행은 그만 — 헛돌지 않게
+
+
 def _open(url: str) -> bytes:
-    """429(너무 잦은 요청)이면 쉬었다가 다시 (최대 5번)."""
+    """429(너무 잦은 요청)이면 쉬었다가 다시 (최대 5번).
+    하루 한도 초과도 429로 오므로 본문을 보고 바로 멈춘다 (예전엔 기다렸다 다시 부르며 80초씩 헛돌았다)."""
     import urllib.error
     for i in range(5):
         _throttle()
         try:
-            with urllib.request.urlopen(url, timeout=60) as r:
+            with urllib.request.urlopen(url, timeout=30) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
+            try:
+                body = e.read()
+            except Exception:  # noqa: BLE001
+                body = b""
+            if any(w in body for w in LIMIT_WORDS):
+                raise LimitReached("하루 호출 한도 초과") from None
             if e.code != 429:
                 raise
             time.sleep(5 * (i + 1))
@@ -117,13 +128,18 @@ def fetch_month(svc: str, key: str, code: str, ym: str) -> dict[str, int]:
         q = urllib.parse.urlencode({"serviceKey": key, "LAWD_CD": code, "DEAL_YMD": ym,
                                     "pageNo": page, "numOfRows": 1000})
         raw = _open(URL.format(svc=SERVICES[svc][0]) + "?" + q)
-        if not raw.lstrip().startswith(b"<"):
+        if any(w in raw for w in LIMIT_WORDS):
             raise LimitReached(raw[:120].decode("utf-8", "replace"))
+        if not raw.lstrip().startswith(b"<"):
+            # 빈 응답 등은 가끔 섞여 온다 → 이 칸만 다음에 다시 (예전엔 이것 하나로 그 시간 받기를 통째로 멈췄다)
+            raise ValueError(f"XML 아님: {raw[:60]!r}")
         root = SafeET.fromstring(raw)
         rc = (root.findtext(".//resultCode") or root.findtext(".//returnReasonCode") or "").strip()
         if rc not in ("000", "00"):
-            # 22: 하루 호출 한도 초과, 30/31: 키 문제 → 이번 실행은 그만
-            raise LimitReached(f"{rc} {(root.findtext('.//resultMsg') or root.findtext('.//returnAuthMsg') or '').strip()}")
+            msg = f"{rc} {(root.findtext('.//resultMsg') or root.findtext('.//returnAuthMsg') or '').strip()}"
+            if rc in ("20", "22", "30", "31", "32", "33"):   # 22: 하루 호출 한도 초과, 20·30~33: 키·신청 문제
+                raise LimitReached(msg)
+            raise ValueError(msg)   # 04(서버 일시 오류) 등 → 이 칸만 다음에 다시
         items = root.findall(".//item")
         total = int(root.findtext(".//totalCount") or 0)
         if not items and (page - 1) * 1000 < total:
@@ -190,17 +206,29 @@ def update(config: dict, state: dict | None, max_calls: int = 4000, deadline_s: 
         tasks = tasks[:max_calls]
         done: dict[tuple[str, str], dict] = {}
         stop = threading.Event()
+        streak, fails, first_err = [0], [0], []
+        lk = threading.Lock()
 
         def work(t):
             if stop.is_set() or time.time() > stop_at:
                 return
             try:
                 done[t] = fetch_month(svc, key, *t)
+                with lk:
+                    streak[0] = 0
             except LimitReached as e:
-                stop.set()
-                state["errors"].append(f"{svc}: {e}")
-            except Exception:  # noqa: BLE001 — 한 칸 실패는 다음에 다시
-                pass
+                if not stop.is_set():
+                    stop.set()
+                    state["errors"].append(f"{svc}: {e}")
+            except Exception as e:  # noqa: BLE001 — 한 칸 실패는 다음에 다시
+                with lk:
+                    fails[0] += 1
+                    streak[0] += 1
+                    first_err[:] = first_err or [f"{type(e).__name__} {str(e)[:80]}"]
+                    if streak[0] >= FAIL_STREAK and not stop.is_set():
+                        # 연달아 실패 = 서버 점검·먹통 → 남은 시간 동안 헛돌지 않고 다음 실행에 다시
+                        stop.set()
+                        state["errors"].append(f"{svc}: {streak[0]}칸 연달아 실패해서 멈춤 (서버 점검?) {first_err[0]}")
 
         t0 = time.time()
         with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -221,8 +249,9 @@ def update(config: dict, state: dict | None, max_calls: int = 4000, deadline_s: 
                 first, ym = ym, _ym_add(ym, -1)
             if first:
                 oldest[c] = first
-        log(f"  실거래가 {svc}: {len(done)}/{len(tasks)}칸 받음 ({time.time() - t0:.0f}초)"
-            + (f", 멈춤: {state['errors'][-1]}" if state["errors"] else ""))
+        log(f"  실거래가 {svc}: {len(done)}/{len(tasks)}칸 받음, 일시 오류 {fails[0]} ({time.time() - t0:.0f}초)"
+            + (f" 예: {first_err[0]}" if first_err else "")
+            + (f", 멈춤: {state['errors'][-1]}" if state["errors"] and stop.is_set() else ""))
     state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     return state
 

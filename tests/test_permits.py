@@ -79,7 +79,8 @@ class UpdateOutputTest(unittest.TestCase):
         def fake_urlopen(url, timeout=None):
             if "ArchPms" in url:
                 calls["a"] += 1
-                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(b""))
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(
+                    b'{"OpenAPI_ServiceResponse":{"cmmMsgHeader":{"errMsg":"LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR"}}}'))
             return io.BytesIO(ok([]))
 
         with mock.patch.object(permits.urllib.request, "urlopen", side_effect=fake_urlopen), \
@@ -87,8 +88,24 @@ class UpdateOutputTest(unittest.TestCase):
             st = permits.update("k", None, max_calls=100, deadline_s=60, workers=1, log=lambda *_: None)
         self.assertEqual(len(st["done"]["h"]), 4)
         self.assertEqual(st["done"]["a"], {})
-        self.assertTrue(any("429" in e for e in st["errors"]))
-        self.assertEqual(calls["a"], 2)   # 두 번 거절된 뒤 바로 멈춤 (예전엔 동마다 12번씩 다시 시도)
+        self.assertTrue(any("한도" in e for e in st["errors"]))
+        self.assertEqual(calls["a"], 1)   # 하루 한도 초과는 본문을 보고 한 번에 멈춤
+
+    def test_outage_stops_instead_of_spinning(self):
+        # 서버 점검으로 응답이 없으면 연달아 FAIL_STREAK동 실패한 뒤 그 실행은 그만 (25분 내내 헛돌지 않게)
+        import urllib.error
+        calls = [0]
+
+        def fake_urlopen(url, timeout=None):
+            calls[0] += 1
+            raise urllib.error.URLError("timed out")
+
+        codes = {f"27{i:03d}": ["10100"] for i in range(60)}
+        with mock.patch.object(permits, "load_codes", return_value=codes),                 mock.patch.object(permits.urllib.request, "urlopen", side_effect=fake_urlopen),                 mock.patch.object(permits.time, "sleep", lambda *_: None):
+            st = permits.update("k", None, max_calls=1000, deadline_s=60, workers=1, log=lambda *_: None)
+        self.assertEqual(st["done"], {"h": {}, "a": {}})
+        self.assertEqual(sum("연달아 실패" in e for e in st["errors"]), 2)   # 두 API 모두 멈춤
+        self.assertLessEqual(calls[0], 2 * permits.FAIL_STREAK * 3)        # 동마다 3번까지만
 
     def test_transient_skip(self):
         def fake(url):

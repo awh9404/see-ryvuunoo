@@ -6,13 +6,14 @@
 const RE_SERIES = [
   ["sale", "매매지수", "#2f6fd0"],
   ["jeonse", "전세지수", "#d63a3a"],
+  ["ipju", "입주물량", "#4ccb8f"],          // K-apt 단지 합산(사용승인 기준) + 한국부동산원·R114 입주예정, 연도별 막대 (전세지수 옆, 사용자 요청)
   ["ratio", "전세가율", "#8a56c9"],
   ["buyer", "매수우위지수", "#e0458f"],
   ["supply", "전세수급지수", "#e8892b"],
   ["deal_trade", "매매거래량", "#1d5fb8"],     // 국토교통부 실거래가 (계약일 기준 건수)
   ["deal_jeonse", "전세거래량", "#c8423a"],
   ["deal_wolse", "월세거래량", "#6b7a8c"],
-  ["unsold", "미분양", "#3aa45c"],          // 국토교통부 (KOSIS, 없으면 ECOS)
+  ["unsold", "미분양", "#f2c230"],          // 국토교통부 (KOSIS, 없으면 ECOS). 초록 입주물량 막대 위에서도 보이게 노랑
   ["unsold_done", "준공후미분양", "#8a6d1f"],
   ["ktb10", "장기채금리", "#5b6bd1"],       // 국고채 10년 월평균 (전국 공통)
   ["khai", "주택구입부담지수", "#1f9a8a"],   // 한국주택금융공사 K-HAI (시·도, 분기)
@@ -28,7 +29,7 @@ const RE_CONV_FROM = "2011-01-01";   // 전월세전환율 탭은 2011년 1월�
 const RE_DEALS = { deal_trade: "trade", deal_jeonse: "jeonse", deal_wolse: "wolse" };
 // 하위탭마다 보여줄 자료 (사용자 요청: 거래량·주택구입부담지수는 멀티차트에서 빼서 각자 탭으로)
 const RE_SUBS = {
-  multi: ["sale", "jeonse", "ratio", "buyer", "supply", "unsold", "unsold_done", "ktb10"],
+  multi: ["sale", "jeonse", "ipju", "ratio", "buyer", "supply", "unsold", "unsold_done", "ktb10"],
   deals: ["deal_trade", "deal_jeonse", "deal_wolse"],
   khai: ["khai"],
   supplyvol: [],   // 공급물량: 차트·표 네 칸을 supply.js가 따로 그린다
@@ -50,7 +51,7 @@ const re = {
   region: null,          // 처음엔 아무 지역도 고르지 않은 상태 (사용자 요청)
   sub: "multi",          // 지금 보고 있는 하위탭
   // 탭마다 켜 둔 자료 (탭을 바꿔도 각자 기억)
-  onBy: { multi: new Set(["sale", "jeonse"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]),
+  onBy: { multi: new Set(["sale", "jeonse", "ipju"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]),
     outlook: new Set(["sale_outlook", "jeonse_outlook"]) },
   get on() { return this.onBy[this.sub]; },
   y0: 2000, m0: 1, y1: null, m1: null,
@@ -150,6 +151,7 @@ function rePeriod() {
     const el = document.getElementById(id);
     el.innerHTML = arr.map((x) => `<option value="${x}"${x === v ? " selected" : ""}>${typeof x === "number" && x < 13 && id.includes("m") ? String(x).padStart(2, "0") : x}</option>`).join("");
   };
+  re.lastYm = ly * 12 + lm;   // 가장 최근 달 (입주물량 예정 막대를 이어 그릴지 정할 때 씀)
   const months = [...Array(12)].map((_, i) => i + 1);
   fill("re-y0", years, re.y0); fill("re-m0", months, re.m0);
   fill("re-y1", years, re.y1); fill("re-m1", months, re.m1);
@@ -213,6 +215,46 @@ function reRender() {
   for (const [sid, name, color] of RE_SERIES) {
     const src = reSource(sid, key);
     if (!reInSub(sid) || !re.on.has(sid) || !src) continue;
+    if (sid === "ipju") {
+      // 입주물량: 연도별 막대 (그해 7월 1일 자리에 1년 폭). 예정이 섞인 해는 옅게.
+      // 보는 기간 끝이 가장 최근 달이면 앞으로 2년 예정 막대도 이어서 그린다
+      const d = re.data.series.ipju.data[src];
+      const toYm = re.y1 * 12 + re.m1, latest = toYm >= (re.lastYm || 0);
+      const bars = [];
+      d.actual.forEach((a, i) => {
+        const y = d.from + i, p = d.plan[i], x = `${y}-07-01`;
+        if (!(a + p) || x < from || (x > to && !(latest && y >= re.y1))) return;
+        bars.push({ y, a, p, x });
+      });
+      if (!bars.length) continue;
+      const lab = src !== key ? `${name}(${src.split("/").pop()})` : name;
+      const half = re.data.series.ipju.plan_until;   // 예정 자료 마지막 달 'YYYY-MM' (그해는 그 달까지만)
+      scales.y_ipju = { display: false, beginAtZero: true, grace: "4%" };
+      const last = bars.at(-1);
+      sets.push({
+        type: "bar", label: lab, short: lab, data: bars.map((b) => ({ x: b.x, y: b.a + b.p })), yAxisID: "y_ipju",
+        backgroundColor: bars.map((b) => alpha(color, b.p ? 0.4 : 0.85)), borderColor: color,
+        borderWidth: bars.map((b) => (b.p ? 1 : 0)), borderSkipped: "bottom",
+        barPercentage: 0.85, categoryPercentage: 0.9, order: 99,   // 선 뒤에 깔리게
+        unit: "세대", valueFmt: (v) => `${Math.round(v).toLocaleString("ko-KR")}세대`,
+        labelNote: (x) => {
+          const b = bars.find((q) => q.x === x) || {};
+          const cut = half && +half.slice(0, 4) === b.y && +half.slice(5) < 12 ? `, ${+half.slice(5)}월까지` : "";
+          return b.p ? (b.a ? ` (${b.y}년: 실적 ${b.a.toLocaleString("ko-KR")} + 예정 ${b.p.toLocaleString("ko-KR")}${cut})` : ` (${b.y}년 예정${cut})`) : ` (${b.y}년)`;
+        },
+        endText: `${lab} ${last.y}${last.p ? "(예정)" : ""} ${(last.a + last.p).toLocaleString("ko-KR")}세대`,
+      });
+      // 적정 공급 = 주민등록인구(최신 달) × 0.5% (사용자가 정한 기준). 막대와 같은 눈금 위에 가로 점선
+      const ok = ipjuProper(src);
+      if (ok) {
+        const x0 = `${bars[0].y}-01-01` < from ? from : `${bars[0].y}-01-01`;
+        sets.push(line("적정 공급", [[x0, ok], [`${last.y}-12-31`, ok]], alpha(css("--ink"), 0.8), {   // 초록 막대 위에서도 잘 보이게 밝은 색
+          unit: "세대", yAxisID: "y_ipju", borderWidth: 1.5, borderDash: [6, 5], noHover: true,
+          endText: `적정 공급 ${ok.toLocaleString("ko-KR")}세대`,
+        }));
+      }
+      continue;
+    }
     let pts = rePoints(sid, src);
     if (sid === "khai") {
       // 분기 값 하나를 그 분기 석 달에 똑같이 깔아 계단 모양으로 (6월 점의 2분기 값 → 4·5·6월)
@@ -343,8 +385,30 @@ function reRender() {
     (re.data.joined?.[key] ? ` ${Object.entries(re.data.joined[key].since).length ? Object.values(re.data.joined[key].since)[0] : ""}부터는 ` +
       `${re.data.joined[key].from}(광주+전남) 값으로 이어 붙였습니다(지역 범위가 넓어져 값이 튈 수 있음).` : "") +
     (re.data.error ? ` ⚠ 최신 KB 자료를 받지 못해 이전 자료를 보여줍니다 (${re.data.error}).` : "") +
-    unsoldNote(key) +
+    unsoldNote(key) + ipjuNote() +
     (re.on.has("ktb10") && re.data.series.ktb10 ? ` 장기채금리: ${re.data.series.ktb10.meta.source}, 지역과 상관없이 전국 공통 값.` : "");
+}
+
+// 적정 공급(세대/년) = 주민등록인구(최신 달) × 0.5%. 인구 자료가 없으면 null
+function ipjuProper(key) {
+  const p = re.pop?.[key];
+  return p ? Math.round(p * 0.005) : null;
+}
+
+// 입주물량 안내 (세는 규칙은 kapt.py 맨 위 설명과 같다)
+function ipjuNote() {
+  const s = re.data.series.ipju;
+  if (!s || !re.on.has("ipju")) return "";
+  const src = reSource("ipju", re.region);
+  const ok = src && ipjuProper(src);
+  const proper = ok ? ` 점선은 적정 공급(주민등록인구 ${re.popMonth ? re.popMonth.replace("-", ".") + " " : ""}` +
+    `${re.pop[src].toLocaleString("ko-KR")}명 × 0.5% = 연 ${ok.toLocaleString("ko-KR")}세대)입니다.` : "";
+  const until = s.plan_until ? `${s.plan_until.replace("-", ".")}` : "";
+  return " 입주물량: 공동주택관리정보시스템(K-apt) 단지의 사용승인일·세대수를 시·군·구별로 더한 값(연도별, 실제 입주보다 0~2달 이를 수 있음)." +
+    " 아파트·주상복합만, 분양·임대 모두 포함, 도시형생활주택 제외. K-apt에 없는 작은 단지는 빠지며, 재건축으로 없어진 옛 단지가 없어 2005년부터 보여줍니다." +
+    (until ? ` 옅은 막대는 한국부동산원·부동산R114 입주예정물량(${until}까지)이 섞인 해입니다.` : "") +
+    proper +
+    " 전국 단지는 매일 받는 중이라, 다 받은 지역부터 나옵니다.";
 }
 
 // 미래전망 탭 안내
@@ -537,8 +601,10 @@ async function reInit() {
       const pop = e.realestate?.population?.data;
       if (pop) {
         re.pop = {};
+        re.popMonth = e.realestate.population.month;
         for (const r of re.data.regions) {
-          if (r.level === 0 || /개구$/.test(r.name)) continue;
+          if (r.level === 0) { if (pop[r.key] != null) re.pop[r.key] = pop[r.key]; continue; }   // 시·도 (적정 공급 점선용)
+          if (/개구$/.test(r.name)) continue;
           const parts = r.key.split("/").filter((x) => !/개구$/.test(x));
           const last = parts.pop(), base = parts.length ? parts.join("/") + "/" : "";
           const hit = [last, last + "시", last.replace(/시$/, "")].map((x) => base + x).find((c) => pop[c] != null);
@@ -554,6 +620,22 @@ async function reInit() {
       const p = await fetch(window.STATIC_PERMITS_URL ? `${window.STATIC_PERMITS_URL}?t=${Date.now()}` : "/api/permits").then((x) => x.json());
       if (p.series) supPermits(p);
     } catch { /* 구 단위 인허가를 못 받아도 나머지는 그대로 (시·도 값) */ }
+    try {
+      // 입주물량 (K-apt 단지 합산): 다 받은 시·군·구만 온다. 지역 경로('부산광역시/해운대구')를 KB 지역 키에 맞춘다
+      const q = await fetch(window.STATIC_IPJU_URL ? `${window.STATIC_IPJU_URL}?t=${Date.now()}` : "/api/ipju").then((x) => x.json());
+      if (q.series && Object.keys(q.series).length) {
+        const data = {};
+        for (const r of re.data.regions) {
+          if (/개구$/.test(r.name)) continue;
+          if (r.level === 0) { if (q.series[r.key]) data[r.key] = q.series[r.key]; continue; }
+          const parts = r.key.split("/").filter((x) => !/개구$/.test(x));
+          const last = parts.pop(), base = parts.length ? parts.join("/") + "/" : "";
+          const hit = [last, last + "시", last.replace(/시$/, "")].map((x) => base + x).find((c) => q.series[c]);
+          if (hit) data[r.key] = q.series[hit];
+        }
+        re.data.series.ipju = { meta: { unit: "세대", source: "K-apt" }, data, plan_until: q.plan_until, plan_file: q.plan_file };
+      }
+    } catch { /* 입주물량을 못 받아도 나머지는 그대로 */ }
   } catch (e) {
     document.getElementById("re-title").textContent = "KB부동산 자료를 불러오지 못했습니다";
     document.getElementById("re-note").textContent = String(e.message || e);

@@ -1,0 +1,377 @@
+"""공동주택관리정보(K-apt) 단지 자료로 시·군·구별 아파트 입주물량(사용승인 기준)을 센다.
+
+- 단지 목록   AptListService4/getTotalAptList4        (전국 약 2.2만 단지, 한 번에 1,000개)
+- 단지 정보   AptBasisInfoServiceV5/getAphusBassInfoV5 (단지마다 한 번: 사용승인일·세대수·종류)
+
+세는 규칙 (사용자와 정함, 2026-12-07 · 부산을 참고 사이트 단지 목록과 맞춰 봄):
+  · 아파트·주상복합만 센다. 도시형생활주택·연립주택은 뺀다
+  · 임대는 공공·민간 모두 넣는다
+  · 자료에 잡히는 단지는 작아도 넣고, 자료에 없는 단지를 따로 채우지는 않는다
+  · 세대수는 '세대수(kaptdaCnt)'를 먼저 쓰고, 0이면 '호수(hoCnt)'를 쓴다
+    (최근 대단지는 세대수 칸이 비어 있는 곳이 많다. 호수에는 상가·오피스텔이 섞일 수 있어 두 번째로만 쓴다)
+  · 사용승인일의 달로 묶는다 (실제 입주보다 0~2달 이를 수 있다)
+
+단지 정보 API는 하루 5,000번까지라 처음 전국을 받는 데 며칠 걸린다.
+받은 단지는 cache/kapt.json에 남기고, 다음에는 아직 안 받은 단지만 이어서 받는다.
+"""
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+CACHE = ROOT / "cache" / "kapt.json"
+LIST_URL = "https://apis.data.go.kr/1613000/AptListService4/getTotalAptList4"
+INFO_URL = "https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5"
+VERSION = 1
+LIST_DAYS = 7           # 단지 목록은 이만큼 지나면 다시 받는다 (새 단지 찾기)
+GAP_S = 0.5             # 단지 정보 요청 사이 간격 (빨리 부르면 429로 거절된다)
+KINDS = ("아파트", "주상복합")
+MAX_STREAK = 10         # 이만큼 연달아 실패하면(서버 점검·먹통) 그날은 멈춘다
+GIVE_UP = 5             # 한 단지가 이만큼(서로 다른 날) 실패하면 포기 — 그 단지 하나 때문에 구 전체가 안 나오는 걸 막는다
+LIMIT_WORDS = ("LIMITED_NUMBER_OF_SERVICE_REQUESTS", "SERVICE_KEY_IS_NOT_REGISTERED", "SERVICE_ACCESS_DENIED")
+
+
+class LimitReached(Exception):
+    """하루 호출 한도 초과·키 문제 → 오늘은 그만."""
+
+
+class Transient(Exception):
+    """서버 일시 오류 → 그 단지는 다음에 다시."""
+
+
+def _get(url: str, params: dict, key: str) -> dict:
+    q = urllib.parse.urlencode({"serviceKey": key, "_type": "json", **params})
+    for i in range(4):
+        try:
+            with urllib.request.urlopen(f"{url}?{q}", timeout=30) as r:
+                return parse(r.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            # 하루 한도 초과도 429로 온다 (본문에 LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR).
+            # 이걸 '너무 빨리 부름'으로 알고 기다렸다 다시 부르면 헛돌기만 하므로 본문을 보고 바로 멈춘다
+            try:
+                text = e.read().decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                text = ""
+            if any(w in text for w in LIMIT_WORDS):
+                raise LimitReached(text[:120]) from None
+            if e.code == 429:            # 너무 빨리 불렀다 → 쉬었다가 다시
+                time.sleep(10 * (i + 1))
+                continue
+            if e.code not in (500, 502, 503, 504):
+                raise Transient(f"HTTP {e.code}") from e
+        except Transient:
+            pass                         # HTTP_ERROR(04) 같은 일시 오류는 다시 부르면 대개 받아진다
+        except OSError:
+            pass
+        time.sleep(3 * (i + 1))
+    raise Transient("여러 번 다시 시도해도 실패")
+
+
+def parse(body: str) -> dict:
+    """응답 본문 → body 부분. 한도·키 문제면 LimitReached, 일시 오류면 Transient."""
+    try:
+        d = json.loads(body)
+    except ValueError:
+        d = None
+    if isinstance(d, dict) and "response" in d:
+        head = d["response"].get("header") or {}
+        if str(head.get("resultCode", "00")) not in ("00", "000"):
+            raise Transient(f"{head.get('resultCode')} {head.get('resultMsg')}")
+        return d["response"].get("body") or {}
+    text = body if isinstance(body, str) else ""
+    if any(w in text for w in LIMIT_WORDS):
+        raise LimitReached(text[:120])
+    raise Transient(text[:120] or "빈 응답")
+
+
+def _num(v) -> int:
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return 0
+
+
+def households(rec: dict) -> int:
+    """세대수 칸을 먼저, 0이면 호수 칸."""
+    return _num(rec.get("da")) or _num(rec.get("ho"))
+
+
+def pick(item: dict) -> dict:
+    """단지 정보에서 필요한 것만."""
+    return {"name": (item.get("kaptName") or "").strip(), "bjd": str(item.get("bjdCode") or ""),
+            "use": str(item.get("kaptUsedate") or "").strip(), "da": _num(item.get("kaptdaCnt")),
+            "ho": _num(item.get("hoCnt")), "kind": (item.get("codeAptNm") or "").strip(),
+            "sale": (item.get("codeSaleNm") or "").strip()}
+
+
+def empty_state() -> dict:
+    return {"version": VERSION, "list_at": None, "codes": {}, "info": {}, "fail": {}}
+
+
+def fetch_list(key: str) -> dict[str, str]:
+    """전국 단지 목록 → {단지코드: 법정동코드}."""
+    out, page = {}, 1
+    while True:
+        b = _get(LIST_URL, {"pageNo": page, "numOfRows": 1000}, key)
+        items = b.get("items") or []
+        if isinstance(items, dict):
+            items = items.get("item") or []
+        if isinstance(items, dict):
+            items = [items]
+        total = _num(b.get("totalCount"))
+        if not items and (page - 1) * 1000 < total:
+            raise Transient(f"빈 쪽 {page} (전체 {total}개)")
+        for it in items:
+            if it.get("kaptCode"):
+                out[it["kaptCode"]] = str(it.get("bjdCode") or "")
+        if page * 1000 >= total or not items:
+            return out
+        page += 1
+
+
+def gave_up(state: dict) -> set[str]:
+    """여러 날 계속 실패해서 포기한 단지 (목록에는 있는데 정보가 안 나오는 단지)."""
+    return {c for c, n in (state.get("fail") or {}).items() if n >= GIVE_UP and c not in state.get("info", {})}
+
+
+def todo(state: dict) -> list[str]:
+    """아직 정보를 안 받은 단지 (실패가 적은 것부터, 포기한 단지는 뺌)."""
+    skip = gave_up(state)
+    left = [c for c in state["codes"] if c not in state["info"] and c not in skip]
+    return sorted(left, key=lambda c: state["fail"].get(c, 0))
+
+
+def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: float = 6 * 3600,
+           save=None, log=print, today: date | None = None) -> dict:
+    """목록이 오래됐으면 다시 받고, 정보 없는 단지를 한도 안에서 받는다.
+    하루 한도(5,000번)에 닿으면 서버가 알려 주므로 바로 멈춘다 → 한도를 남김없이 쓴다 (max_calls는 안전장치)."""
+    state = state if state and state.get("version") == VERSION else empty_state()
+    today = today or date.today()
+    listed = state.get("list_at")
+    if not listed or (today - date.fromisoformat(listed)).days >= LIST_DAYS:
+        try:
+            codes = fetch_list(key)
+        except (Transient, LimitReached) as e:
+            codes = None
+            log(f"단지 목록을 못 받아 이전 목록으로 계속: {e}")
+        old = len(state.get("codes") or {})
+        if codes is not None and len(codes) < old * 0.9:
+            # 목록이 갑자기 크게 줄면 서버가 덜 준 것 → 이전 목록 유지 (줄어든 만큼 구가 '다 받음'으로 잘못 나오는 걸 막음)
+            log(f"단지 목록이 {old:,} → {len(codes):,}개로 크게 줄어 이전 목록을 그대로 씀")
+            codes = None
+        if codes is not None:
+            state["codes"] = codes
+            state["list_at"] = today.isoformat()
+            log(f"단지 목록 {len(codes):,}개")
+        elif not state.get("codes"):
+            if save:
+                save(state)
+            return state                 # 받은 목록이 아예 없으면 오늘은 할 일이 없다
+    start, calls, streak = time.time(), 0, []
+    for code in todo(state):
+        if calls >= max_calls or time.time() - start > deadline_s:
+            break
+        calls += 1
+        try:
+            item = (_get(INFO_URL, {"kaptCode": code}, key).get("item")) or {}
+            if not item:
+                raise Transient("빈 단지 정보")
+            state["info"][code] = pick(item)
+            state["fail"].pop(code, None)
+            streak = []
+        except Transient as e:
+            state["fail"][code] = state["fail"].get(code, 0) + 1
+            streak.append(code)
+            if len(streak) >= MAX_STREAK:     # 연달아 실패 = 서버가 멈춤 → 오늘은 그만
+                # 단지 탓이 아니므로 이번에 센 실패는 되돌린다 (안 그러면 멀쩡한 단지가 포기 쪽으로 밀린다)
+                for c in streak:
+                    state["fail"][c] -= 1
+                    if state["fail"][c] <= 0:
+                        del state["fail"][c]
+                log(f"{len(streak)}개 연달아 실패해서 멈춤: {e}")
+                break
+        except LimitReached as e:
+            log(f"오늘 한도에 닿아 멈춤: {e}")
+            break
+        if save and calls % 200 == 0:
+            save(state)
+            log(f"진행 {len(state['info']):,} / {len(state['codes']):,}")
+        time.sleep(GAP_S)
+    if save:
+        save(state)
+    return state
+
+
+def progress(state: dict) -> dict:
+    n = len(state.get("codes") or {})
+    got = sum(1 for c in (state.get("codes") or {}) if c in state.get("info", {}))
+    skip = len(gave_up(state) & set(state.get("codes") or {}))
+    return {"단지": n, "받음": got, "남음": n - got - skip, "실패중": len(state.get("fail") or {}) - skip, "포기": skip}
+
+
+def monthly(state: dict) -> dict[str, dict[str, int]]:
+    """시군구코드(5자리) → {'YYYY-MM': 입주 세대수}. 세는 규칙은 맨 위 설명 참고."""
+    out: dict[str, dict[str, int]] = {}
+    for code, rec in (state.get("info") or {}).items():
+        if rec.get("kind") not in KINDS:
+            continue
+        use = rec.get("use") or ""
+        n = households(rec)
+        sgg = (rec.get("bjd") or state.get("codes", {}).get(code) or "")[:5]
+        if len(use) < 6 or not use[:6].isdigit() or not n or len(sgg) != 5:
+            continue
+        ym = f"{use[:4]}-{use[4:6]}"
+        out.setdefault(sgg, {})
+        out[sgg][ym] = out[sgg].get(ym, 0) + n
+    return out
+
+
+# ── 화면용: 실적(K-apt) + 앞으로 2년 예정(한국부동산원·R114 입주예정물량) ─────────────
+PLAN_CSV = ROOT / "data" / "ipju_plan.csv"   # data.go.kr 15111714 (반기마다 새 파일)
+FROM_YEAR = 2005        # 그 전은 재건축으로 없어진 옛 단지가 K-apt에 없어 적게 나온다
+PLAN_LAG = 3            # 예정 자료는 이번 달 3달 전부터 (그 전 달은 K-apt 실적이 채운다)
+
+
+def load_names() -> dict[str, str]:
+    """{시군구코드: '부산광역시 해운대구'} (거래량·인허가와 같은 코드 목록)."""
+    import molit
+    return molit.load_codes()
+
+
+def load_plan(names: dict[str, str]) -> list[dict]:
+    """입주예정 CSV → [{sgg, ym, n, name}] (도시형생활주택·입주월 미정은 뺀다)."""
+    import csv
+    try:
+        f = PLAN_CSV.open(encoding="utf-8-sig")
+    except OSError:
+        return []
+    by_name = sorted(((v, k) for k, v in names.items()), key=lambda x: -len(x[0]))
+    out = []
+    with f:
+        for r in csv.DictReader(f):
+            ym, name, addr = (r.get("입주예정월") or "").strip(), (r.get("아파트명") or "").strip(), r.get("주소") or ""
+            n = _num(r.get("세대수"))
+            if "도시형" in name or len(ym) != 7 or ym.endswith("-00") or not n:
+                continue
+            sgg = next((k for v, k in by_name if addr.startswith(v + " ")), None)
+            if sgg:
+                out.append({"sgg": sgg, "ym": ym, "n": n, "name": name})
+    return out
+
+
+def _bigrams(s: str) -> set:
+    import re
+    s = re.sub(r"\(.*?\)|[\s·.,\-]|아파트|부산|단지", "", s or "").lower()
+    return {s[i:i + 2] for i in range(len(s) - 1)}
+
+
+def _months(ym: str) -> int:
+    return int(ym[:4]) * 12 + int(ym[5:7]) - 1
+
+
+def complete_sgg(state: dict) -> set[str]:
+    """단지 정보를 다 받은 시군구 (하나라도 안 받았으면 합계가 모자라므로 화면에 안 낸다).
+    여러 날 실패해서 포기한 단지는 받은 것으로 친다 (그 단지 하나 때문에 구 전체가 영영 안 나오지 않게)."""
+    have, total = {}, {}
+    skip = gave_up(state)
+    for code, bjd in (state.get("codes") or {}).items():
+        s = str(bjd)[:5]
+        total[s] = total.get(s, 0) + 1
+        if code in state.get("info", {}) or code in skip:
+            have[s] = have.get(s, 0) + 1
+    return {s for s in total if have.get(s, 0) == total[s]}
+
+
+def output(state: dict, plan: list[dict] | None = None, today: date | None = None) -> dict:
+    """{'series': {지역 경로: {'from': 2005, 'actual': [...], 'plan': [...]}}} — 연도별 세대수.
+    다 받은 시군구만 내고, 위 지역(시·도, 구가 있는 시)은 아래 시군구가 다 받아졌을 때 합계."""
+    import molit
+    today = today or date.today()
+    names = load_names()
+    plan = load_plan(names) if plan is None else plan
+    listed = {str(b)[:5] for b in (state.get("codes") or {}).values()}
+    done = complete_sgg(state) | ({s for s in names if s not in listed} if listed else set())   # 단지가 하나도 없는 곳은 0
+    # 실적: 시군구 × 연도. 예정과 겹치는지 보려고 단지별로도 남긴다
+    actual: dict[str, dict[int, int]] = {}
+    units: dict[str, list[tuple[int, int, set]]] = {}
+    codes = state.get("codes") or {}
+    for code, rec in (state.get("info") or {}).items():
+        if rec.get("kind") not in KINDS or (codes and code not in codes):   # 목록에서 빠진 단지(코드 바뀜 등)는 두 번 세지 않게 뺌
+            continue
+        use, n = rec.get("use") or "", households(rec)
+        sgg = (rec.get("bjd") or str(state.get("codes", {}).get(code, "")))[:5]
+        if len(use) < 6 or not use[:6].isdigit() or not n or sgg not in done:
+            continue
+        y = int(use[:4])
+        actual.setdefault(sgg, {})
+        actual[sgg][y] = actual[sgg].get(y, 0) + n
+        units.setdefault(sgg, []).append((_months(f"{use[:4]}-{use[4:6]}"), n, _bigrams(rec.get("name"))))
+    # 예정: 같은 시군구에 사용승인이 ±6달 안이고 세대수가 같거나 이름이 비슷한 K-apt 단지가 있으면 이미 실적 (두 번 안 셈)
+    cut = today.year * 12 + today.month - 1 - PLAN_LAG
+    planned: dict[str, dict[int, int]] = {}
+    for p in plan:
+        if p["sgg"] not in done or _months(p["ym"]) < cut:
+            continue
+        pm, pb = _months(p["ym"]), _bigrams(p["name"])
+        if any(abs(m - pm) <= 6 and (n == p["n"] or len(b & pb) >= 3) for m, n, b in units.get(p["sgg"], [])):
+            continue
+        y = int(p["ym"][:4])
+        planned.setdefault(p["sgg"], {})
+        planned[p["sgg"]][y] = planned[p["sgg"]].get(y, 0) + p["n"]
+    last = max([today.year] + [y for d in planned.values() for y in d])
+    sums: dict[str, list[dict]] = {}
+    members: dict[str, set] = {}
+    for s, nm in names.items():
+        path = molit.region_path(nm)
+        for i in range(1, len(path) + 1):
+            p = "/".join(path[:i])
+            members.setdefault(p, set()).add(s)
+            a, b = sums.setdefault(p, [{}, {}])
+            for y, v in actual.get(s, {}).items():
+                a[y] = a.get(y, 0) + v
+            for y, v in planned.get(s, {}).items():
+                b[y] = b.get(y, 0) + v
+    years = range(FROM_YEAR, last + 1)
+    series = {p: {"from": FROM_YEAR, "actual": [a.get(y, 0) for y in years], "plan": [b.get(y, 0) for y in years]}
+              for p, (a, b) in sums.items() if members[p] <= done}
+    return {"series": series, "progress": progress(state), "plan_file": PLAN_CSV.name if plan else None,
+            "plan_until": max((p["ym"] for p in plan), default=None)}
+
+
+def load_cache() -> dict | None:
+    try:
+        return json.loads(CACHE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def save_cache(state: dict) -> None:
+    CACHE.parent.mkdir(exist_ok=True)
+    tmp = CACHE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    for i in range(5):
+        try:
+            tmp.replace(CACHE)
+            return
+        except PermissionError:          # 윈도우: 서버가 그 순간 파일을 읽고 있으면 바꿔치기가 막힌다 → 잠깐 뒤 다시
+            time.sleep(1 + i)
+    tmp.replace(CACHE)
+
+
+if __name__ == "__main__":
+    # 키: 환경변수 DATAGOKR_TRADE_KEY → 없으면 config.json
+    import os
+    key = os.environ.get("DATAGOKR_TRADE_KEY")
+    if not key:
+        key = json.loads((ROOT / "config.json").read_text(encoding="utf-8")).get("datagokr_trade_key", "")
+    if not key:
+        raise SystemExit("data.go.kr 키가 없습니다")
+    s = update(key, load_cache(), save=save_cache,
+               log=lambda m: print(f"[{datetime.now():%H:%M:%S}] {m}", flush=True))
+    print(json.dumps(progress(s), ensure_ascii=False))
