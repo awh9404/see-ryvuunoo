@@ -49,13 +49,22 @@ class CollectTest(unittest.TestCase):
         self.assertFalse(out["errors"])
 
     def test_failure_keeps_previous_live_value(self):
-        prev = {"raw": {"us_fed_upper": [("2026-09-01", 4.0)]}, "sample_ids": []}
+        prev = {"version": dataset.CACHE_VERSION, "raw": {"us_fed_upper": [("2026-09-01", 4.0)]}, "sample_ids": []}
         with mock.patch("dataset._fetch_one", side_effect=SourceError("HTTP 400: bad key")):
             c = dataset.collect({"fred_api_key": "x"}, prev, today=date(2026, 11, 28))
         self.assertEqual(c["raw"]["us_fed_upper"], [("2026-09-01", 4.0)])
         self.assertNotIn("us_fed_upper", c["sample_ids"])
         self.assertIn("us_ust10", c["sample_ids"])  # 이전 값이 없으면 샘플
         self.assertTrue(any(e["id"] == "us_fed_upper" for e in c["errors"]))
+
+    def test_old_version_keeps_kosis_only(self):
+        # 버전이 바뀌면 이전 지표 값은 버리지만, KOSIS 자료는 이어 쓴다 (처음부터 다시 받지 않게)
+        prev = {"version": dataset.CACHE_VERSION - 1, "raw": {"us_fed_upper": [("2026-09-01", 4.0)]},
+                "sample_ids": [], "kosis": {"unsold": {"서울특별시": [0, [1]]}}}
+        with mock.patch("dataset._fetch_one", side_effect=SourceError("HTTP 400: bad key")):
+            c = dataset.collect({"fred_api_key": "x"}, prev, today=date(2026, 11, 28))
+        self.assertIn("us_fed_upper", c["sample_ids"])   # 옛 버전 값은 쓰지 않음
+        self.assertEqual(c["kosis"], prev["kosis"])
 
     def test_money_series_and_start_dates(self):
         out = dataset.build(dataset.collect({}, None, today=date(2026, 11, 28)), today=date(2026, 11, 28))

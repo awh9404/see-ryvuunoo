@@ -57,8 +57,12 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
             "fred": (config.get("fred_api_key") or "").strip()}
     # 야후(유가)는 키가 필요 없지만, 미국 자료(FRED 키)를 받을 때만 함께 받는다 (키가 없으면 전부 샘플)
     keys["yahoo"] = "no-key" if keys["fred"] else ""
-    prev_raw = (prev or {}).get("raw", {})
-    prev_sample = set((prev or {}).get("sample_ids", []))
+    # 지표 구성(CACHE_VERSION)이 바뀌었으면 이전 지표 값은 쓰지 않는다.
+    # KOSIS·주택금융공사 자료는 지표 구성과 상관없으므로 그대로 이어 쓴다
+    # (처음부터 다시 받으면 GitHub에서 10분 넘게 걸려 사이트 갱신이 시간 초과로 멈춘다).
+    same = (prev or {}).get("version") == CACHE_VERSION
+    prev_raw = (prev or {}).get("raw", {}) if same else {}
+    prev_sample = set((prev or {}).get("sample_ids", [])) if same else set()
     fake = sample.generate(today)
 
     raw, sample_ids, errors = {}, [], []
@@ -155,7 +159,7 @@ def get(config: dict, force: bool = False) -> dict:
                  or tuple(cache.get("has_keys", ())) != has_keys
                  or cache.get("version") != CACHE_VERSION)
         if stale:
-            cache = collect(config, cache if (cache or {}).get("version") == CACHE_VERSION else None)
+            cache = collect(config, cache)   # 버전이 다르면 collect가 지표 값은 버리고 KOSIS 등만 이어 쓴다
             cache["has_keys"] = has_keys
             cache["version"] = CACHE_VERSION
             save_cache(cache)

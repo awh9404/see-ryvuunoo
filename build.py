@@ -42,7 +42,7 @@ def load_prev() -> dict | None:
             with urllib.request.urlopen(url, timeout=30) as r:
                 prev = json.loads(r.read().decode("utf-8"))
             print(f"이전 캐시 불러옴: {url}")
-            return prev if prev.get("version") == dataset.CACHE_VERSION else None
+            return prev   # 버전이 달라도 넘긴다: collect가 지표 값은 버리고 KOSIS 등만 이어 쓴다
         except Exception as e:  # noqa: BLE001 — 첫 배포 등에는 없을 수 있음
             print(f"이전 캐시 없음({e}), 새로 받습니다.")
             return None
