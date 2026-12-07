@@ -70,6 +70,26 @@ class UpdateOutputTest(unittest.TestCase):
         self.assertEqual(st["done"]["a"], {})
         self.assertTrue(any("22" in e for e in st["errors"]))
 
+    def test_429_stops_only_that_api(self):
+        # 건축인허가가 429(호출 한도 초과)로 거절하면 건축인허가만 멈추고, 주택인허가는 계속 받는다
+        import io
+        import urllib.error
+        calls = {"a": 0}
+
+        def fake_urlopen(url, timeout=None):
+            if "ArchPms" in url:
+                calls["a"] += 1
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(b""))
+            return io.BytesIO(ok([]))
+
+        with mock.patch.object(permits.urllib.request, "urlopen", side_effect=fake_urlopen), \
+                mock.patch.object(permits.time, "sleep", lambda *_: None):
+            st = permits.update("k", None, max_calls=100, deadline_s=60, workers=1, log=lambda *_: None)
+        self.assertEqual(len(st["done"]["h"]), 4)
+        self.assertEqual(st["done"]["a"], {})
+        self.assertTrue(any("429" in e for e in st["errors"]))
+        self.assertEqual(calls["a"], 2)   # 두 번 거절된 뒤 바로 멈춤 (예전엔 동마다 12번씩 다시 시도)
+
     def test_transient_skip(self):
         def fake(url):
             return b"" if "sigunguCd=27110" in url else ok([])

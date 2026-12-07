@@ -60,13 +60,20 @@ def _throttle():
 
 
 def _open(url: str) -> bytes:
+    too_many = 0
     for i in range(4):
         _throttle()
         try:
             with urllib.request.urlopen(url, timeout=60) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
-            if e.code not in (429, 500, 502, 503, 504):
+            if e.code == 429:
+                # 호출 한도 초과(Too Many Requests). 두 번 연달아 거절되면 이 API는 이번 실행에서 그만
+                # (예전처럼 계속 다시 시도하면 작업자가 모두 여기에 묶여 다른 API까지 멈춘다)
+                too_many += 1
+                if too_many >= 2:
+                    raise LimitReached("429 호출 한도 초과") from e
+            elif e.code not in (500, 502, 503, 504):
                 raise Transient(f"HTTP {e.code}") from e
         except OSError:
             pass
