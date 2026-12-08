@@ -29,7 +29,7 @@ CAREER = ROOT / "data" / "career.csv"
 SI_URL = "https://www.schoolinfo.go.kr/openApi.do"
 NEIS_URL = "https://open.neis.go.kr/hub/acaInsTiInfo"
 STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/school-data/school_state.json"
-VERSION = 1
+VERSION = 2
 UNKNOWN = "?"
 REFRESH_DAYS = 30       # 시군구마다 이만큼 지나면 학교·학년을 다시 받는다
 ACADEMY_DAYS = 7        # 학원은 이만큼 지나면 17곳 전부 다시
@@ -229,22 +229,23 @@ def _opt_int(v: str):
 
 
 def load_career(path: Path | None = None) -> dict[str, dict]:
-    """{학교코드: {"y", "grad", "sci", "flang", "auto"}}. 고등학교는 sci·flang·auto가 None. 졸업자 0명도 그대로.
-    중·고 병설로 코드가 겹치면 중학교 줄이 이긴다."""
+    """{"학교코드-종류": {"code", "y", "grad", "sci", "flang", "auto"}}. 고등학교는 sci·flang·auto가 None. 졸업자 0명도 그대로.
+    키는 "학교코드-종류"(03 중, 04 고) — 중·고 병설은 학교코드가 같아도 따로 둔다."""
     out = {}
     for line in (path or CAREER).read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#") or line.startswith("code,"):
             continue
-        code, y, _knd, grad, sci, flang, auto = line.split(",")
-        if code in out and out[code]["sci"] is not None:   # 중·고 병설은 학교코드가 같다 → 중학교 쪽(특목 수가 있는 쪽)을 둔다
-            continue
-        out[code] = {"y": int(y), "grad": int(grad), "sci": _opt_int(sci), "flang": _opt_int(flang),
+        code, y, knd, grad, sci, flang, auto = line.split(",")
+        out[f"{code}-{knd}"] = {"code": code, "y": int(y), "grad": int(grad), "sci": _opt_int(sci), "flang": _opt_int(flang),
                      "auto": _opt_int(auto)}
     return out
 
 
 # ── 상태 ─────────────────────────────────────────────────────────────
 def empty_state() -> dict:
+    """schools·grades·career의 키는 "학교코드-종류"(02 초·03 중·04 고) — 중·고 병설은 학교코드가 같다.
+    모든 항목에 "code"(학교코드)가 들어 있다. schools: code, name, knd(초·중·고), sgg, dong, fond, coedu, lat, lng.
+    grades: code, y, s[6], per_class. career: code, y, grad, sci, flang, auto."""
     return {"version": VERSION, "schools": {}, "grades": {}, "career": {}, "academy": {}, "achieve": {},
             "sgg_done": {}, "errors": [], "updated_at": None}
 
@@ -270,8 +271,8 @@ def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict
             if r.get("CLOSE_YN") == "Y" or not r.get("SCHUL_CODE"):
                 continue
             adr = str(r.get("ADRCD_CD") or "")
-            schools[r["SCHUL_CODE"]] = {
-                "name": r.get("SCHUL_NM"), "knd": label, "sgg": sgg5,
+            schools[f"{r['SCHUL_CODE']}-{knd}"] = {   # 중·고 병설은 SCHUL_CODE가 같아서 종류를 붙인다
+                "code": r["SCHUL_CODE"], "name": r.get("SCHUL_NM"), "knd": label, "sgg": sgg5,
                 "dong": dong_code(adr) if len(adr) == 10 else None,
                 "fond": r.get("FOND_SC_CODE"), "coedu": r.get("COEDU_SC_CODE"),
                 "lat": r.get("LTTUD"), "lng": r.get("LGTUD")}
@@ -286,9 +287,10 @@ def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict
             raise OutOfTime() from None
         rows = si_call(key, "09", sgg5, "02", y)
     for r in rows:
-        if r.get("SCHUL_CODE") in schools:
+        key = f"{r.get('SCHUL_CODE')}-02"
+        if key in schools:
             per = r.get("COL_SUM")
-            grades[r["SCHUL_CODE"]] = {"y": y, "s": [_num(r.get(f"COL_S{i}")) for i in range(1, 7)],
+            grades[key] = {"y": y, "code": r["SCHUL_CODE"], "s": [_num(r.get(f"COL_S{i}")) for i in range(1, 7)],
                                        "per_class": per if isinstance(per, (int, float)) else None}
     return schools, grades
 

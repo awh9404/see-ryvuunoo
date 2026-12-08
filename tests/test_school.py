@@ -215,11 +215,11 @@ class DeadlineTest(unittest.TestCase):
 class StateTest(unittest.TestCase):
     def test_grades_and_growth_kept(self):          # 6학년 150, 3학년 188 → 증감은 output에서 계산 (여기선 저장만)
         st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN]), ("09", "02"): si_ok([GRADE_GN])})
-        self.assertEqual(st["grades"]["S010000737"]["s"], [120, 140, 188, 154, 170, 150])
-        self.assertEqual(st["grades"]["S010000737"]["per_class"], 21.4)
-        self.assertEqual(st["schools"]["S010000737"]["dong"], "1168010300")
-        self.assertEqual(st["schools"]["S010000737"]["knd"], "초")
-        self.assertEqual(st["schools"]["S010000737"]["sgg"], "11680")
+        self.assertEqual(st["grades"]["S010000737-02"]["s"], [120, 140, 188, 154, 170, 150])
+        self.assertEqual(st["grades"]["S010000737-02"]["per_class"], 21.4)
+        self.assertEqual(st["schools"]["S010000737-02"]["dong"], "1168010300")
+        self.assertEqual(st["schools"]["S010000737-02"]["knd"], "초")
+        self.assertEqual(st["schools"]["S010000737-02"]["sgg"], "11680")
         self.assertIn("11680", st["sgg_done"])
         self.assertIsInstance(st["career"], dict)    # 진로는 data/career.csv에서 (CareerTest)
 
@@ -240,14 +240,21 @@ class StateTest(unittest.TestCase):
         new = dict(SCHOOL_GN, SCHUL_CODE="S2")
         zero = {"SCHUL_CODE": "S2", "COL_S1": 0, "COL_S2": 0, "COL_S3": 0, "COL_S4": 0, "COL_S5": 0, "COL_S6": 0, "COL_SUM": 0}
         st, _ = run_update(si={("0", "02"): si_ok([closed, new]), ("09", "02"): si_ok([zero])})
-        self.assertEqual(list(st["schools"]), ["S2"])
-        self.assertEqual(st["grades"]["S2"]["s"], [0] * 6)
+        self.assertEqual(list(st["schools"]), ["S2-02"])
+        self.assertEqual(st["grades"]["S2-02"]["s"], [0] * 6)
+
+    def test_same_code_in_middle_and_high_both_kept(self):
+        mid = dict(SCHOOL_GN, SCHUL_CODE="X")
+        st, _ = run_update(si={("0", "03"): si_ok([mid]), ("0", "04"): si_ok([mid])})
+        self.assertEqual(sorted(st["schools"]), ["X-03", "X-04"])
+        self.assertEqual(st["schools"]["X-03"]["code"], "X")
+        self.assertEqual(st["schools"]["X-04"]["knd"], "고")
 
     def test_refetch_drops_gone_schools(self):
         st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN])})
         st["sgg_done"]["11680"] = 0
         st, _ = run_update(si={("0", "02"): si_ok([dict(SCHOOL_GN, SCHUL_CODE="S9")])}, state=st)
-        self.assertEqual(list(st["schools"]), ["S9"])
+        self.assertEqual(list(st["schools"]), ["S9-02"])
 
     def test_fresh_sgg_skipped(self):
         st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN])})
@@ -326,26 +333,28 @@ class CareerTest(unittest.TestCase):
     def test_career_from_file(self):
         with tempfile.TemporaryDirectory() as d:
             c = school.load_career(self._file(d))
-        self.assertEqual(c["S010000698"], {"y": 2026, "grad": 293, "sci": 0, "flang": 8, "auto": 19})
-        self.assertEqual(c["S000003540"], {"y": 2026, "grad": 143, "sci": None, "flang": None, "auto": None})
+        self.assertEqual(c["S010000698-03"], {"code": "S010000698", "y": 2026, "grad": 293, "sci": 0, "flang": 8, "auto": 19})
+        self.assertEqual(c["S000003540-04"], {"code": "S000003540", "y": 2026, "grad": 143, "sci": None, "flang": None, "auto": None})
 
     def test_zero_graduates_kept(self):
         with tempfile.TemporaryDirectory() as d:
             c = school.load_career(self._file(d))
-        self.assertEqual(c["S000000001"]["grad"], 0)
+        self.assertEqual(c["S000000001-03"]["grad"], 0)
 
-    def test_shared_code_middle_wins(self):          # 중·고 병설: 학교코드가 같으면 특목 수가 있는 중학교 줄
+    def test_shared_code_kept_per_kind(self):          # 중·고 병설: 학교코드가 같아도 종류별로 둘 다
         text = CAREER_CSV + "S010000698,2026,04,100,,,\n"
         with tempfile.TemporaryDirectory() as d:
             c = school.load_career(self._file(d, text))
-        self.assertEqual(c["S010000698"]["flang"], 8)
+        self.assertEqual(c["S010000698-03"]["flang"], 8)
+        self.assertEqual(c["S010000698-04"]["grad"], 100)
+        self.assertIsNone(c["S010000698-04"]["sci"])
 
     def test_update_fills_career(self):
         with tempfile.TemporaryDirectory() as d:
             p = self._file(d)
             with mock.patch.object(school, "CAREER", p):
                 st, _ = run_update()
-        self.assertEqual(st["career"]["S010000698"]["flang"], 8)
+        self.assertEqual(st["career"]["S010000698-03"]["flang"], 8)
         self.assertNotIn("진로 파일 없음", st["errors"])
 
     def test_update_missing_file_keeps_career(self):
