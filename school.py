@@ -138,23 +138,30 @@ class Transient(Exception):
     """빈 응답 등 일시 오류 → 그 시군구(교육청)만 다음에 다시. 메시지에 키·주소를 넣지 않는다."""
 
 
+class OutOfTime(Exception):
+    """deadline_s가 다 됨 → 하던 시군구·교육청은 없던 일로 (오류로 기록하지 않음)."""
+
+
 class NotPublished(Transient):
     """그 연도에는 아직 공시 전."""
 
 
 def _open(url: str) -> bytes:
+    """주소(키 포함)가 예외에 딸려 나가지 않게, 예외 블록 밖에서 새 Transient를 던진다."""
+    fail = "응답 없음"
     for i in range(3):
         try:
             with urllib.request.urlopen(url, timeout=60) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code not in (500, 502, 503, 504):
-                raise Transient(f"HTTP {e.code}") from None
+                fail = f"HTTP {e.code}"
+                break
         except OSError as e:
-            if i == 2:
-                raise Transient(f"응답 없음 ({type(e).__name__})") from None
-        time.sleep(3 * (i + 1))
-    raise Transient("응답 없음")
+            fail = f"응답 없음 ({type(e).__name__})"
+        if i < 2:
+            time.sleep(3 * (i + 1))
+    raise Transient(fail)
 
 
 def _json(raw: bytes) -> dict:
@@ -188,10 +195,12 @@ def si_call(key: str, api_type: str, sgg5: str, knd: str, year: int | None = Non
     raise Transient(f"학교알리미: {msg[:60]}")
 
 
-def neis_call(key: str, atpt: str) -> list[dict]:
+def neis_call(key: str, atpt: str, stop_at: float = float("inf")) -> list[dict]:
     """한 시·도교육청의 학원·교습소 전부 (1000건씩)."""
     out, page = [], 1
     while True:
+        if time.time() > stop_at:
+            raise OutOfTime()
         q = urllib.parse.urlencode({"KEY": key, "Type": "json", "pIndex": page, "pSize": 1000,
                                     "ATPT_OFCDC_SC_CODE": atpt})
         d = _json(_open(NEIS_URL + "?" + q))
@@ -229,10 +238,12 @@ def _num(v):
         return 0
 
 
-def _fetch_sgg(key: str, sgg5: str) -> tuple[dict, dict]:
+def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict, dict]:
     """한 시군구의 (학교, 학년별 — 연도 y 포함). 하나라도 실패하면 Transient — 일부만 저장하지 않게."""
     schools, grades = {}, {}
     for knd, label in KINDS.items():
+        if time.time() > stop_at:
+            raise OutOfTime()
         for r in si_call(key, "0", sgg5, knd):
             if r.get("CLOSE_YN") == "Y" or not r.get("SCHUL_CODE"):
                 continue
@@ -243,10 +254,14 @@ def _fetch_sgg(key: str, sgg5: str) -> tuple[dict, dict]:
                 "fond": r.get("FOND_SC_CODE"), "coedu": r.get("COEDU_SC_CODE"),
                 "lat": r.get("LTTUD"), "lng": r.get("LGTUD")}
     y = date.today().year
+    if time.time() > stop_at:
+        raise OutOfTime()
     try:
         rows = si_call(key, "09", sgg5, "02", y)
     except NotPublished:
         y -= 1
+        if time.time() > stop_at:
+            raise OutOfTime() from None
         rows = si_call(key, "09", sgg5, "02", y)
     for r in rows:
         if r.get("SCHUL_CODE") in schools:
@@ -265,7 +280,10 @@ def _fetch_academy(key: str, only: list[str] | None, state: dict, stop_at: float
             state["errors"].append("학원: 시간이 모자라 일부 교육청은 다음에")
             break
         try:
-            rows += neis_call(key, atpt)
+            rows += neis_call(key, atpt, stop_at)
+        except OutOfTime:   # 쪽 받는 도중에 시간 끝 → 옛 학원 수를 그대로 둔다
+            state["errors"].append("학원: 시간이 모자라 다음에")
+            return
         except Transient as e:
             failed = True
             state["errors"].append(f"학원 {atpt}: {e}")
@@ -299,16 +317,17 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
     if not si_key:
         state["errors"].append("학교알리미 키 없음")
     else:
-        now = time.time()
         due = sorted((state["sgg_done"].get(s, 0), s) for s in _sgg_codes() if not only or s in only)
         for at, sgg5 in due:
-            if now - at <= REFRESH_DAYS * 86400:
+            if time.time() - at <= REFRESH_DAYS * 86400:
                 continue
             if time.time() > stop_at:
                 state["errors"].append("학교: 시간이 모자라 남은 시군구는 다음에")
                 break
             try:
-                schools, grades = _fetch_sgg(si_key, sgg5)
+                schools, grades = _fetch_sgg(si_key, sgg5, stop_at)
+            except OutOfTime:   # 이 시군구는 없던 일 (옛 자료 그대로, sgg_done 안 올림)
+                break
             except Transient as e:
                 state["errors"].append(f"{sgg5}: {e}")
                 continue

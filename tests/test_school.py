@@ -146,6 +146,71 @@ class SiCallTest(unittest.TestCase):
                 school.si_call("K", "0", "11680", "02", 2026)
 
 
+class OpenTest(unittest.TestCase):
+    URL = "https://x.test/api?apiKey=SECRET&KEY=SECRET"
+
+    def _boom(self, exc, n=None):
+        calls = []
+
+        def fake(url, timeout=None):
+            calls.append(url)
+            raise exc
+        with mock.patch.object(school.urllib.request, "urlopen", fake), mock.patch.object(school.time, "sleep"):
+            with self.assertRaises(school.Transient) as cm:
+                school._open(self.URL)
+        e = cm.exception
+        for text in (str(e), repr(e), repr(e.__cause__), repr(e.__context__)):
+            self.assertNotIn("SECRET", text)
+        return e, calls
+
+    def test_urlerror_retried_three_times_without_url(self):
+        e, calls = self._boom(school.urllib.error.URLError("fail " + self.URL))
+        self.assertEqual(len(calls), 3)
+
+    def test_http_5xx_retried_4xx_not(self):
+        err = lambda c: school.urllib.error.HTTPError(self.URL, c, "msg " + self.URL, {}, None)  # noqa: E731
+        e, calls = self._boom(err(503))
+        self.assertEqual(len(calls), 3)
+        e, calls = self._boom(err(403))
+        self.assertEqual((len(calls), str(e)), (1, "HTTP 403"))
+
+    def test_success_returns_bytes(self):
+        class R:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return b"ok"
+        with mock.patch.object(school.urllib.request, "urlopen", lambda url, timeout=None: R()):
+            self.assertEqual(school._open(self.URL), b"ok")
+
+
+class DeadlineTest(unittest.TestCase):
+    def test_out_of_time_mid_sgg_leaves_old_data(self):
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN])})
+        st["sgg_done"]["11680"] = 0
+        before = json.dumps(st["schools"], sort_keys=True)
+        clock = iter([0, 0, 0, 0, 0, 1e9, 1e9, 1e9, 1e9, 1e9])   # 처음 몇 번만 시간이 있고 이후 끝
+        fake = Fake({("0", "02"): si_ok([dict(SCHOOL_GN, SCHUL_CODE="S9")])})
+        with mock.patch.object(school, "_open", fake), mock.patch.object(school.time, "time", lambda: next(clock, 1e9)):
+            st = school.update(KEYS, st, only=["11680"], deadline_s=100)
+        self.assertEqual(json.dumps(st["schools"], sort_keys=True), before)
+        self.assertEqual(st["sgg_done"]["11680"], 0)
+
+    def test_out_of_time_mid_academy_paging_keeps_old(self):
+        old = {"at": 1, "by_sgg": {"11680": {"1168010600": 5}}}
+        row = aca("학원", "개원", "입시.검정 및 보습", "(대치동)")
+        calls = []
+
+        def fake(url):
+            calls.append(url)
+            return json.dumps(neis_page([row], total=3)).encode()
+        clock = iter([0, 0, 0])   # update: stop_at, 학원 확인, 첫 쪽 / 그다음 쪽은 시간 끝
+        st = dict(school.empty_state(), academy=old)
+        with mock.patch.object(school, "_open", fake), mock.patch.object(school.time, "time", lambda: next(clock, 1e9)):
+            st = school.update(KEYS, st, only=["11680"], deadline_s=100)
+        self.assertEqual(st["academy"], old)
+        self.assertEqual(len(calls), 1)
+
+
 class StateTest(unittest.TestCase):
     def test_grades_and_growth_kept(self):          # 6학년 150, 3학년 188 → 증감은 output에서 계산 (여기선 저장만)
         st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN]), ("09", "02"): si_ok([GRADE_GN])})
@@ -227,6 +292,13 @@ class StateTest(unittest.TestCase):
         st, _ = run_update(si={("0", "03"): school.Transient("HTTP 500")}, neis={("B10", "1"): school.Transient("x")})
         blob = json.dumps(st, ensure_ascii=False)
         self.assertNotIn("SECRET", blob)
+
+    def test_real_open_failure_does_not_leak_key_into_errors(self):
+        url_err = school.urllib.error.URLError("boom")
+        with mock.patch.object(school.urllib.request, "urlopen", side_effect=url_err),                 mock.patch.object(school.time, "sleep"):
+            st = school.update(KEYS, None, only=["11680"])
+        self.assertTrue(st["errors"])
+        self.assertNotIn("SECRET", json.dumps(st, ensure_ascii=False))
 
     def test_cache_roundtrip(self):
         import tempfile
