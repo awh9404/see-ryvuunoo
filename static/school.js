@@ -11,8 +11,10 @@ const SCH = {
   tables: {},         // 표마다 {cols, rows} — 정렬·검색 때 이것으로 다시 그린다
   sort: {},           // 표마다 사용자가 고른 정렬 {k, dir} (dir: -1 내림, 1 오름)
   q: {},              // 표마다 검색어
+  wait: {},           // 표마다 검색 입력 뒤 다시 그리기 예약 (setTimeout 번호)
 };
 const SCH_TOP = 7;
+const SCH_TYPE_MS = 150;   // 검색 칸: 글자를 칠 때마다 다시 그리지 않고, 멈춘 뒤 이만큼 지나서 한 번 (큰 표는 한 번에 0.1초 넘게 걸림)
 const SCH_COLOR = { aca: "#3d86c6", tm: "#5a2bb0", sm: "#e8157a" };
 const SCH_HEAT = "#3d86c6";                        // 표 숫자 칸: 클수록 진하게
 const SCH_UP = "#e0525e", SCH_DOWN = "#3b7be0";    // 증감수: + 빨강, − 파랑
@@ -242,6 +244,9 @@ function schSortNow(elId) {
 }
 
 function schDraw(elId) {
+  // 지금 그리면 검색어도 이미 최신이라, 이 표에 남은 검색 예약은 필요 없다 (다른 표의 예약은 그대로)
+  clearTimeout(SCH.wait[elId]);
+  delete SCH.wait[elId];
   const t = SCH.tables[elId];
   if (!t) return;
   const { cols, rows } = t;
@@ -299,7 +304,10 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   box.addEventListener("input", (e) => {
     if (!e.target.matches(".sch-q")) return;
-    SCH.q[e.target.dataset.t] = e.target.value;
-    schDraw(e.target.dataset.t);
+    const id = e.target.dataset.t;
+    SCH.q[id] = e.target.value;
+    // 표마다 따로 예약: 한 칸에서 치는 동안 다른 칸의 예약이 지워지지 않게
+    clearTimeout(SCH.wait[id]);
+    SCH.wait[id] = setTimeout(() => schDraw(id), SCH_TYPE_MS);
   });
 });
