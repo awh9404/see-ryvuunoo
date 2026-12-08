@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import csv
 import json
 import re
 import threading
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parent
 NAMES = ROOT / "data" / "bjdong_names.csv"
 CACHE = ROOT / "cache" / "school.json"
 CAREER = ROOT / "data" / "career.csv"
+SNU_MED = ROOT / "data" / "snu_med.csv"
 SI_URL = "https://www.schoolinfo.go.kr/openApi.do"
 NEIS_URL = "https://open.neis.go.kr/hub/acaInsTiInfo"
 STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/school-data/school_state.json"
@@ -367,6 +369,122 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
             state["sgg_done"][sgg5] = int(time.time())
     state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     return state
+
+
+# ── 서울대·의대 (data/snu_med.csv, 사람이 입력) ───────────────────────────
+_SIDO_SHORT = {"서울": "서울특별시", "부산": "부산광역시", "대구": "대구광역시", "인천": "인천광역시", "광주": "광주광역시",
+               "대전": "대전광역시", "울산": "울산광역시", "세종": "세종특별자치시", "경기": "경기도",
+               "강원": "강원특별자치도", "충북": "충청북도", "충남": "충청남도", "전북": "전북특별자치도",
+               "전남": "전라남도", "경북": "경상북도", "경남": "경상남도", "제주": "제주특별자치도",
+               "강원도": "강원특별자치도", "전라북도": "전북특별자치도", "전북도": "전북특별자치도",
+               "전남도": "전라남도"}
+
+
+def _sido_key(name: str) -> str:
+    name = (name or "").strip()
+    return _SIDO_SHORT.get(name, name)
+
+
+def load_snu_med(path: Path | None = None) -> list[dict]:
+    """[{"year", "sido", "school", "school_code", "snu", "med"}]. 머리줄·# 주석줄·빈 줄은 건너뜀. 파일이 없으면 []."""
+    try:
+        text = (path or SNU_MED).read_text(encoding="utf-8-sig")
+    except OSError:
+        return []
+    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
+    out = []
+    for r in csv.DictReader(lines):
+        try:
+            out.append({"year": int(r["year"]), "sido": (r.get("sido") or "").strip(),
+                        "school": (r.get("school") or "").strip(), "school_code": (r.get("school_code") or "").strip(),
+                        "snu": _opt_int(r.get("snu") or ""), "med": _opt_int(r.get("med") or "")})
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
+def _sido_of(sgg5: str, names: dict[str, str]) -> str:
+    """시군구 → 시·도 (molit.region_path 규칙: 전남광주통합은 광주광역시 / 전라남도로 갈라짐)."""
+    name = names.get(sgg5)
+    return molit.region_path(name)[0] if name else ""
+
+
+def match_snu_med(rows: list[dict], schools: dict[str, dict]) -> tuple[dict[str, dict], list[str]]:
+    """고등학교(-04)에만. school_code가 있으면 그 학교코드로, 없으면 (시·도, 학교 이름) 정확히 일치로.
+    {학교키: {"snu", "med", "year"}}, 못 맞춘 "시·도 학교이름" 목록. 같은 학교 여러 연도면 가장 최근."""
+    names = molit.load_codes()
+    by_code, by_name = {}, {}
+    for key, s in schools.items():
+        if s.get("knd") != "고":
+            continue
+        by_code[s["code"]] = key
+        by_name.setdefault((_sido_key(_sido_of(s.get("sgg"), names)), s.get("name")), []).append(key)
+    found: dict[str, dict] = {}
+    unmatched: list[str] = []
+    for r in sorted(rows, key=lambda r: r["year"]):   # 오래된 연도부터 → 최근 것이 덮어씀
+        keys = [by_code[r["school_code"]]] if r.get("school_code") in by_code else []
+        if not keys and not r.get("school_code"):
+            keys = by_name.get((_sido_key(r["sido"]), r["school"]), [])
+        if not keys:
+            label = f"{r['sido']} {r['school']}".strip() if r.get("school") else r.get("school_code", "")
+            if label not in unmatched:
+                unmatched.append(label)
+            continue
+        for k in keys:
+            found[k] = {"snu": r["snu"], "med": r["med"], "year": r["year"]}
+    return found, unmatched
+
+
+# ── 화면용 ───────────────────────────────────────────────────────────
+def _max_year(d: dict) -> int | None:
+    ys = [v["y"] for v in d.values() if v.get("y") is not None]
+    return max(ys) if ys else None
+
+
+def output(state: dict) -> dict:
+    """화면에 줄 자료. 다 못 받은 시군구(sgg_done에 없음)의 학교·학원은 빼고 pending에 경로만."""
+    names = molit.load_codes()
+    done = state.get("sgg_done") or {}
+    paths = {s: "/".join(molit.region_path(n)) for s, n in names.items()}
+    dong_names = load_dong_index()[1]
+    ach = state.get("achieve") or {}
+    score = ach.get("score") or {}
+    schools_all = state.get("schools") or {}
+    rows = load_snu_med()
+    snu, unmatched = match_snu_med(rows, schools_all)
+    grades, career = state.get("grades") or {}, state.get("career") or {}
+    out = []
+    for key, s in schools_all.items():
+        if s.get("sgg") not in done or s.get("sgg") not in paths:
+            continue
+        g, c = grades.get(key), career.get(key) or {}
+        gs = list(g["s"]) if g and g.get("s") else None
+        grad, sci, fl, au = (c.get(k) for k in ("grad", "sci", "flang", "auto"))
+        tm = sci + fl + au if s["knd"] == "중" and None not in (sci, fl, au) else None
+        hs = snu.get(key) if s["knd"] == "고" else None
+        out.append({
+            "code": s["code"], "name": s["name"], "knd": s["knd"], "path": paths[s["sgg"]],
+            "dong": dong_names.get(s.get("dong"), UNKNOWN), "fond": s.get("fond"), "coedu": s.get("coedu"),
+            "g": gs, "grow": gs[5] - gs[2] if gs else None, "students": sum(gs) if gs else None,
+            "per_class": g.get("per_class") if g else None,
+            "grad": grad, "sci": sci, "flang": fl, "auto": au,
+            "tm": tm, "tm_rate": round(tm / grad * 100, 1) if tm is not None and grad else None,
+            "achieve": score.get(key),
+            "snu": hs["snu"] if hs else None, "med": hs["med"] if hs else None})
+    academy: dict[str, dict] = {}
+    for sgg, by in ((state.get("academy") or {}).get("by_sgg") or {}).items():
+        if sgg not in done or sgg not in paths:
+            continue
+        d = academy.setdefault(paths[sgg], {})
+        for code, n in by.items():
+            nm = dong_names.get(code, UNKNOWN)
+            d[nm] = d.get(nm, 0) + n
+    return {"schools": out, "academy": academy,
+            "meta": {"academy_at": (state.get("academy") or {}).get("at"), "grade_year": _max_year(grades),
+                     "career_year": _max_year(career), "achieve_term": ach.get("term"),
+                     "snu_year": max((r["year"] for r in rows), default=None), "unmatched": unmatched},
+            "pending": [paths[s] for s in sorted(paths) if s not in done],
+            "updated_at": state.get("updated_at"), "errors": state.get("errors", [])}
 
 
 # ── 내 PC 서버용 (캐시 + GitHub에서 복사) ───────────────────────────────

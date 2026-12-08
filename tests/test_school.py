@@ -367,5 +367,151 @@ class CareerTest(unittest.TestCase):
         self.assertEqual(st["errors"].count("진로 파일 없음"), 1)
 
 
+CODES = {"11680": "서울특별시 강남구", "27260": "대구광역시 수성구", "27110": "대구광역시 중구",
+         "12300": "전남광주통합특별시 북구", "12710": "전남광주통합특별시 담양군",
+         "41111": "경기도 수원시 장안구"}
+DONG = {"2726010100": "범어동"}
+
+
+def srec(code, name, knd, sgg, dong="2726010100"):
+    return {"code": code, "name": name, "knd": knd, "sgg": sgg, "dong": dong, "fond": "공립", "coedu": "남여공학",
+            "lat": 1.0, "lng": 2.0}
+
+
+def out_state():
+    st = school.empty_state()
+    st["sgg_done"] = {"27260": 1, "11680": 1, "27110": 1, "12300": 1, "12710": 1}
+    st["schools"] = {
+        "A-02": srec("A", "범어초등학교", "초", "27260"),
+        "B-03": srec("B", "병설중", "중", "27260"),
+        "B-04": srec("B", "병설고", "고", "27260"),
+        "C-04": srec("C", "중앙고등학교", "고", "11680", "1168010600"),
+        "D-04": srec("D", "중앙고등학교", "고", "27110", "9999999999"),
+        "E-04": srec("E", "광주고", "고", "12300"),
+        "F-04": srec("F", "담양고", "고", "12710"),
+        "P-04": srec("P", "수원고", "고", "41111"),
+    }
+    st["grades"] = {"A-02": {"y": 2026, "code": "A", "s": [100, 110, 188, 160, 170, 150], "per_class": 21.4}}
+    st["career"] = {"B-03": {"code": "B", "y": 2025, "grad": 0, "sci": 0, "flang": 0, "auto": 0},
+                    "B-04": {"code": "B", "y": 2025, "grad": 200, "sci": None, "flang": None, "auto": None},
+                    "E-04": {"code": "E", "y": 2024, "grad": 50, "sci": None, "flang": None, "auto": None}}
+    st["academy"] = {"at": 5, "by_sgg": {"27260": {"2726010100": 5, "2726099999": 2, "?": 1},
+                                         "41111": {"4111110100": 9}}}
+    return st
+
+
+def run_output(st, snu_rows=()):
+    with mock.patch.object(school.molit, "load_codes", return_value=CODES), \
+         mock.patch.object(school, "load_dong_index", return_value=({}, DONG)), \
+         mock.patch.object(school, "load_snu_med", return_value=list(snu_rows)):
+        return school.output(st)
+
+
+def srow(year, sido, name, snu, med, code=""):
+    return {"year": year, "sido": sido, "school": name, "school_code": code, "snu": snu, "med": med}
+
+
+class OutputTest(unittest.TestCase):
+    def by_key(self, o):
+        return {(s["code"], s["knd"]): s for s in o["schools"]}
+
+    def test_output_growth_and_rate(self):
+        o = run_output(out_state())
+        a = self.by_key(o)[("A", "초")]
+        self.assertEqual(a["grow"], -38)          # 150 - 188
+        self.assertEqual(a["students"], 878)
+        self.assertEqual(a["g"], [100, 110, 188, 160, 170, 150])
+        self.assertEqual(a["per_class"], 21.4)
+        self.assertEqual(a["path"], "대구광역시/수성구")
+        self.assertEqual(a["dong"], "범어동")
+        self.assertIsNone(a["grad"])
+        self.assertIsNone(a["tm"])
+        b = self.by_key(o)[("B", "중")]
+        self.assertEqual(b["tm"], 0)
+        self.assertIsNone(b["tm_rate"])           # grad 0
+        self.assertIsNone(b["g"])
+        self.assertIsNone(b["grow"])
+        self.assertIsNone(b["students"])
+        self.assertEqual(o["meta"]["grade_year"], 2026)
+        self.assertEqual(o["meta"]["career_year"], 2025)
+        self.assertIsNone(o["meta"]["achieve_term"])
+        self.assertEqual(o["meta"]["academy_at"], 5)
+
+    def test_tm_rate_and_unknown_dong(self):
+        st = out_state()
+        st["career"]["B-03"] = {"code": "B", "y": 2025, "grad": 200, "sci": 3, "flang": 4, "auto": 2}
+        o = run_output(st)
+        self.assertEqual(self.by_key(o)[("B", "중")]["tm_rate"], 4.5)
+        self.assertEqual(self.by_key(o)[("D", "고")]["dong"], "?")
+        self.assertIsNone(self.by_key(o)[("B", "고")]["tm"])   # 고는 tm 없음
+
+    def test_achieve_by_composite_key(self):
+        st = out_state()
+        st["achieve"] = {"term": "2025", "raw": {}, "score": {"B-04": 77}}
+        o = run_output(st)
+        self.assertEqual(self.by_key(o)[("B", "고")]["achieve"], 77)
+        self.assertIsNone(self.by_key(o)[("B", "중")]["achieve"])
+        self.assertEqual(o["meta"]["achieve_term"], "2025")
+
+    def test_pending_sgg_excluded(self):
+        o = run_output(out_state())
+        self.assertNotIn("P", {s["code"] for s in o["schools"]})
+        self.assertEqual(o["pending"], ["경기도/수원시/장안구"])
+        self.assertNotIn("경기도/수원시/장안구", o["academy"])
+
+    def test_snu_same_name_other_sido(self):
+        o = run_output(out_state(), [srow(2026, "대구", "중앙고등학교", 12, 30)])
+        m = self.by_key(o)
+        self.assertEqual((m[("D", "고")]["snu"], m[("D", "고")]["med"]), (12, 30))
+        self.assertIsNone(m[("C", "고")]["snu"])
+        self.assertEqual(o["meta"]["unmatched"], [])
+        self.assertEqual(o["meta"]["snu_year"], 2026)
+
+    def test_snu_unmatched_listed(self):
+        o = run_output(out_state(), [srow(2026, "대구", "없는고등학교", 1, 2)])
+        self.assertEqual(o["meta"]["unmatched"], ["대구 없는고등학교"])
+
+    def test_snu_latest_year_and_code(self):
+        rows = [srow(2024, "대구광역시", "중앙고등학교", 1, 1), srow(2026, "대구", "중앙고등학교", 5, 6),
+                srow(2025, "", "아무이름", 9, 9, code="C")]
+        o = run_output(out_state(), rows)
+        m = self.by_key(o)
+        self.assertEqual(m[("D", "고")]["snu"], 5)
+        self.assertEqual(m[("C", "고")]["snu"], 9)      # school_code로 맞춤
+
+    def test_shared_code_two_schools_snu_only_high(self):
+        o = run_output(out_state(), [srow(2026, "대구", "병설중", 3, 3, code="B")])
+        m = self.by_key(o)
+        self.assertEqual(m[("B", "고")]["snu"], 3)
+        self.assertIsNone(m[("B", "중")]["snu"])
+        self.assertIsNone(m[("B", "중")]["med"])
+        self.assertEqual(sum(1 for s in o["schools"] if s["code"] == "B"), 2)
+        self.assertIsNone(m[("A", "초")]["snu"])
+
+    def test_sido_short_full_and_gwangju_merger(self):
+        rows = [srow(2026, "광주", "광주고", 1, 2), srow(2026, "전라남도", "담양고", 3, 4),
+                srow(2026, "서울특별시", "중앙고등학교", 7, 8), srow(2026, "경기", "수원고", 5, 5),
+                srow(2026, "전남", "광주고", 1, 1)]
+        o = run_output(out_state(), rows)
+        m = self.by_key(o)
+        self.assertEqual(m[("E", "고")]["snu"], 1)
+        self.assertEqual(m[("F", "고")]["snu"], 3)
+        self.assertEqual(m[("C", "고")]["snu"], 7)
+        self.assertEqual(o["meta"]["unmatched"], ["전남 광주고"])   # 광주고는 광주, 전남엔 없음
+
+    def test_academy_by_path(self):
+        o = run_output(out_state())
+        self.assertEqual(o["academy"], {"대구광역시/수성구": {"범어동": 5, "?": 3}})
+
+    def test_load_snu_med_skips_comments(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.csv"
+            p.write_text("year,sido,school,school_code,snu,med,source\n# 주석\n2026,대구,경북고,,10,20,기사\n",
+                         encoding="utf-8")
+            rows = school.load_snu_med(p)
+        self.assertEqual(rows, [{"year": 2026, "sido": "대구", "school": "경북고", "school_code": "", "snu": 10, "med": 20}])
+        self.assertEqual(run_output(school.empty_state())["meta"]["snu_year"], None)
+
+
 if __name__ == "__main__":
     unittest.main()
