@@ -42,17 +42,22 @@ def load_dong_index() -> tuple[dict[tuple[str, str], str], dict[str, str]]:
     return by_name, by_code
 
 
-def dong_of_academy(rdnma: str, rdnda: str) -> str | None:
-    """상세주소 괄호 안 이름 중 동·가·읍·면으로 끝나는 첫 이름, 없으면 도로명주소의 읍·면 단어."""
+def _dong_candidates(rdnma: str, rdnda: str) -> list[str]:
+    """상세주소 괄호 안 동·가·읍·면 이름들(두 글자 이상), 그다음 도로명주소의 읍·면 단어."""
+    out = []
     for group in _PAREN.findall(rdnda or ""):
         for name in group.split(","):
             name = name.strip()
-            if name.endswith(("동", "가", "읍", "면")):
-                return name
-    for word in (rdnma or "").split():
-        if len(word) > 1 and word.endswith(("읍", "면")):
-            return word
-    return None
+            if len(name) > 1 and name.endswith(("동", "가", "읍", "면")):
+                out.append(name)
+    out += [w for w in (rdnma or "").split() if len(w) > 1 and w.endswith(("읍", "면"))]
+    return out
+
+
+def dong_of_academy(rdnma: str, rdnda: str) -> str | None:
+    """첫 후보(괄호 안 이름 → 도로명주소 읍·면). 이름표로 가려내기는 academy_counts가 한다."""
+    c = _dong_candidates(rdnma, rdnda)
+    return c[0] if c else None
 
 
 def _sgg_lookup(codes: dict[str, str]) -> tuple[dict[str, str], dict[str, list[str]]]:
@@ -90,12 +95,14 @@ def academy_counts(rows: list[dict], index) -> dict[str, dict[str, int]]:
                 or r.get("REALM_SC_NM") != "입시.검정 및 보습"):
             continue
         sgg = _sgg_of(r.get("FA_RDNMA", ""), sgg_by_name)
-        dong = dong_of_academy(r.get("FA_RDNMA", ""), r.get("FA_RDNDA", ""))
         if not sgg:
             continue
         code = UNKNOWN
-        if dong:
-            code = by_name.get((sgg, dong)) or by_name.get((sgg, re.sub(r"\d+", "", dong)), UNKNOWN)
+        for dong in _dong_candidates(r.get("FA_RDNMA", ""), r.get("FA_RDNDA", "")):
+            code = by_name.get((sgg, dong)) or by_name.get((sgg, re.sub(r"\d+", "", dong)))
+            if code:
+                break
+        code = code or UNKNOWN
         out.setdefault(sgg, {})
         out[sgg][code] = out[sgg].get(code, 0) + 1
     return out

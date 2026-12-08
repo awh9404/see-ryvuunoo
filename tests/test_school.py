@@ -42,6 +42,16 @@ class DongTest(unittest.TestCase):
         out = school.academy_counts(rows, idx)
         self.assertEqual(out, {"51110": {"5111010100": 1}, "41111": {"4111110100": 1}})
 
+    def test_building_name_does_not_block(self):
+        r = "입시.검정 및 보습"
+        idx = ({("41360", "화도읍"): "4136025000", ("11680", "대치동"): "1168010600"}, {})
+        rows = [aca("학원", "개원", r, "(상가)", "경기도 남양주시 화도읍 경춘로 1"),
+                aca("학원", "개원", r, "(101동, 대치동)")]
+        out = school.academy_counts(rows, idx)
+        self.assertEqual(out["11680"], {"1168010600": 1})
+        self.assertEqual(sum(out["41360"].values()), 1)
+        self.assertEqual(list(out["41360"]), ["4136025000"])
+
     def test_sgg_name_only_fallback(self):
         r = "입시.검정 및 보습"
         idx = ({("27720", "군위읍"): "2772025000"}, {})
