@@ -499,6 +499,28 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(m[("C", "고")]["snu"], 7)
         self.assertEqual(o["meta"]["unmatched"], ["전남 광주고"])   # 광주고는 광주, 전남엔 없음
 
+    def test_snu_year_only_from_used_rows(self):
+        rows = [srow(2025, "대구", "중앙고등학교", 1, 1), srow(2027, "대구", "없는고등학교", 1, 1)]
+        o = run_output(out_state(), rows)
+        self.assertEqual(o["meta"]["snu_year"], 2025)
+
+    def test_snu_ambiguous_same_name_same_sido(self):
+        st = out_state()
+        st["schools"]["G-04"] = srec("G", "중앙고등학교", "고", "27260")   # 대구에 중앙고 2곳 (중구·수성구)
+        o = run_output(st, [srow(2026, "대구", "중앙고등학교", 5, 6)])
+        self.assertTrue(all(s["snu"] is None for s in o["schools"]))
+        self.assertEqual(o["meta"]["unmatched"], ["대구 중앙고등학교 (같은 이름 2곳, school_code 필요)"])
+
+    def test_load_snu_med_bad_line_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.csv"
+            p.write_text("year,sido,school,school_code,snu,med,source\n20x6,대구,경북고,,10,20,기사\n2026,대구,대구고,,열,2,\n",
+                         encoding="utf-8")
+            rows = school.load_snu_med(p)
+        with mock.patch.object(school.molit, "load_codes", return_value=CODES):
+            _, un = school.match_snu_med(rows, {})
+        self.assertEqual(un, ["경북고 (줄 형식 오류)", "대구고 (줄 형식 오류)"])
+
     def test_academy_by_path(self):
         o = run_output(out_state())
         self.assertEqual(o["academy"], {"대구광역시/수성구": {"범어동": 5, "?": 3}})

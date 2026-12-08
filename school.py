@@ -398,8 +398,8 @@ def load_snu_med(path: Path | None = None) -> list[dict]:
             out.append({"year": int(r["year"]), "sido": (r.get("sido") or "").strip(),
                         "school": (r.get("school") or "").strip(), "school_code": (r.get("school_code") or "").strip(),
                         "snu": _opt_int(r.get("snu") or ""), "med": _opt_int(r.get("med") or "")})
-        except (KeyError, ValueError):
-            continue
+        except (KeyError, ValueError, TypeError):
+            out.append({"bad": (r.get("school") or "").strip() if isinstance(r, dict) else ""})
     return out
 
 
@@ -421,10 +421,15 @@ def match_snu_med(rows: list[dict], schools: dict[str, dict]) -> tuple[dict[str,
         by_name.setdefault((_sido_key(_sido_of(s.get("sgg"), names)), s.get("name")), []).append(key)
     found: dict[str, dict] = {}
     unmatched: list[str] = []
-    for r in sorted(rows, key=lambda r: r["year"]):   # 오래된 연도부터 → 최근 것이 덮어씀
+    for r in sorted((r for r in rows if "bad" not in r), key=lambda r: r["year"]):   # 오래된 연도부터 → 최근 것이 덮어씀
         keys = [by_code[r["school_code"]]] if r.get("school_code") in by_code else []
         if not keys and not r.get("school_code"):
             keys = by_name.get((_sido_key(r["sido"]), r["school"]), [])
+        if len(keys) > 1:   # 같은 시·도에 같은 이름이 여럿 → 어느 학교인지 몰라 넣지 않음
+            label = f"{r['sido']} {r['school']} (같은 이름 {len(keys)}곳, school_code 필요)"
+            if label not in unmatched:
+                unmatched.append(label)
+            continue
         if not keys:
             label = f"{r['sido']} {r['school']}".strip() if r.get("school") else r.get("school_code", "")
             if label not in unmatched:
@@ -432,6 +437,9 @@ def match_snu_med(rows: list[dict], schools: dict[str, dict]) -> tuple[dict[str,
             continue
         for k in keys:
             found[k] = {"snu": r["snu"], "med": r["med"], "year": r["year"]}
+    for r in rows:
+        if "bad" in r:
+            unmatched.append(f"{r['bad']} (줄 형식 오류)")
     return found, unmatched
 
 
@@ -482,7 +490,7 @@ def output(state: dict) -> dict:
     return {"schools": out, "academy": academy,
             "meta": {"academy_at": (state.get("academy") or {}).get("at"), "grade_year": _max_year(grades),
                      "career_year": _max_year(career), "achieve_term": ach.get("term"),
-                     "snu_year": max((r["year"] for r in rows), default=None), "unmatched": unmatched},
+                     "snu_year": max((v["year"] for v in snu.values()), default=None), "unmatched": unmatched},
             "pending": [paths[s] for s in sorted(paths) if s not in done],
             "updated_at": state.get("updated_at"), "errors": state.get("errors", [])}
 
