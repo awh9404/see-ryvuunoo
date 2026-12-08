@@ -255,6 +255,27 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
 .sup-t tfoot td { position: sticky; bottom: 0; background: var(--surface-2); font-weight: 800; color: var(--ink); }
 @media (max-width: 1200px) { .sup-grid { grid-template-columns: minmax(0, 1fr); } }
 
+/* 학군 (부동산 > 학군): 막대 2×2(1200px 이하 1열) + 표는 칸이 많아 한 줄에 하나. 표는 .sup-t 모양에 정렬·검색·색 단계 */
+.re-side:has(> .re-block[hidden]) { grid-template-rows: minmax(0, 1fr); }   /* 학군 탭은 기간 선택을 숨기므로 지역 목록이 자리를 다 씀 */
+.sch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
+.sch-grid.sch-tables { grid-template-columns: minmax(0, 1fr); }
+.chart-box.sch-chart { height: 300px; }
+.sch-unit { font-size: .76rem; color: var(--muted); }
+.sch-empty { font-size: .84rem; color: var(--muted); padding: 48px 8px; text-align: center; line-height: 1.6; }
+.sch-q {
+  font: inherit; font-size: .8rem; color: var(--ink); background: var(--surface-2);
+  border: 1px solid var(--rule); border-radius: 8px; padding: 3px 8px; width: 11em;
+}
+.sch-count { font-size: .76rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sch-t th, .sch-t td { padding-left: 6px; padding-right: 6px; }
+.sch-t th[data-k] { cursor: pointer; user-select: none; }
+.sch-t th[data-k]:hover { color: var(--focus); }
+.sch-t th[data-k]::after { content: " ↕"; opacity: .35; font-weight: 400; }
+.sch-t th[aria-sort="descending"]::after { content: " ▼"; opacity: 1; }
+.sch-t th[aria-sort="ascending"]::after { content: " ▲"; opacity: 1; }
+.sch-t td.t { text-align: left; }
+@media (max-width: 1200px) { .sch-grid { grid-template-columns: minmax(0, 1fr); } }
+
 @media (max-width: 900px) {
   main.re { grid-template-columns: minmax(0, 1fr); }
   .re-side { position: static; max-height: none; }

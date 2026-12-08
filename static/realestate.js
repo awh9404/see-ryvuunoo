@@ -35,6 +35,7 @@ const RE_SUBS = {
   supplyvol: [],   // 공급물량: 차트·표 네 칸을 supply.js가 따로 그린다
   conv: ["conv", "mort_rate", "jeonse_rate"],   // 아래에 '전환율−전세금리 차이 · 월세거래비율' 차트가 하나 더 붙음
   outlook: ["sale_outlook", "jeonse_outlook"],
+  school: [],   // 학군: 막대 4개 + 표 4개를 school.js가 따로 그린다
 };
 const reInSub = (sid) => RE_SUBS[re.sub].includes(sid);
 // 기준선: 이 값보다 위/아래로 시장 분위기를 읽는다 (사용자가 정한 값)
@@ -52,7 +53,7 @@ const re = {
   sub: "multi",          // 지금 보고 있는 하위탭
   // 탭마다 켜 둔 자료 (탭을 바꿔도 각자 기억)
   onBy: { multi: new Set(["sale", "jeonse", "ipju"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]),
-    outlook: new Set(["sale_outlook", "jeonse_outlook"]) },
+    outlook: new Set(["sale_outlook", "jeonse_outlook"]), school: new Set() },
   get on() { return this.onBy[this.sub]; },
   y0: 2000, m0: 1, y1: null, m1: null,
   rebase: null,          // 매매·전세 기준점 'YYYY-MM-01' (null이면 KB 원래 기준)
@@ -175,10 +176,13 @@ const reBaseLine = {
 
 function reRender() {
   const key = re.region;
+  // 학군 탭은 기간과 상관없는 자료라 왼쪽 기간 선택을 숨긴다
+  document.getElementById("re-y0").closest(".re-block").hidden = re.sub === "school";
   if (!key) {
     // 아직 지역을 고르지 않음: 그래프 없이 안내만
     for (const id of ["chart-re", "chart-re2", "chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
-    for (const id of ["re-conv2", "re-supply", "re-chart-box"]) document.getElementById(id).hidden = true;
+    schClear();
+    for (const id of ["re-conv2", "re-supply", "re-school", "re-chart-box"]) document.getElementById(id).hidden = true;
     document.getElementById("re-title").textContent = "지역을 골라 주세요";
     document.getElementById("re-sub").textContent = "지역 목록에서 지역을 고르면 그래프가 나옵니다";
     document.getElementById("re-note").textContent = "";
@@ -189,11 +193,19 @@ function reRender() {
   if (convBox.hidden && charts["chart-re2"]) { charts["chart-re2"].destroy(); delete charts["chart-re2"]; }
   // 공급물량 탭은 큰 그래프 대신 차트 2개 + 표 2개 (supply.js)
   const sup = re.sub === "supplyvol";
+  const sch = re.sub === "school";   // 학군 탭도 큰 그래프 대신 막대 4개 + 표 4개 (school.js)
   document.getElementById("re-supply").hidden = !sup;
-  document.getElementById("re-chart-box").hidden = sup;
+  document.getElementById("re-school").hidden = !sch;
+  document.getElementById("re-chart-box").hidden = sup || sch;
+  if (!sch) schClear();
   if (sup) {
     if (charts["chart-re"]) { charts["chart-re"].destroy(); delete charts["chart-re"]; }
     supRender(key);
+    return;
+  }
+  if (sch) {
+    for (const id of ["chart-re", "chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    schRender(key);
     return;
   }
   for (const id of ["chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
@@ -636,6 +648,12 @@ async function reInit() {
         re.data.series.ipju = { meta: { unit: "세대", source: "K-apt" }, data, plan_until: q.plan_until, plan_file: q.plan_file };
       }
     } catch { /* 입주물량을 못 받아도 나머지는 그대로 */ }
+    // 학군 (school.js): 학교 수천 곳이라 커서, 기다리지 않고 받아 두었다가 다 오면 학군 탭을 다시 그린다
+    fetch(window.STATIC_SCHOOL_URL ? `${window.STATIC_SCHOOL_URL}?t=${Date.now()}` : "/api/school")
+      .then((x) => x.json())
+      .then((s) => { if (Array.isArray(s.schools)) schLoad(s); else SCH.failed = true; })
+      .catch(() => { SCH.failed = true; })
+      .finally(() => { if (re.sub === "school" && re.region) reRender(); });
   } catch (e) {
     document.getElementById("re-title").textContent = "KB부동산 자료를 불러오지 못했습니다";
     document.getElementById("re-note").textContent = String(e.message || e);

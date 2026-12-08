@@ -13,6 +13,7 @@
 <script src="app.js" defer></script>
 <script src="realestate.js" defer></script>
 <script src="supply.js" defer></script>
+<script src="school.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -238,6 +239,7 @@
       <button type="button" role="tab" data-sub="supplyvol" aria-selected="false">공급물량</button>
       <button type="button" role="tab" data-sub="conv" aria-selected="false">전월세전환율</button>
       <button type="button" role="tab" data-sub="outlook" aria-selected="false">미래전망</button>
+      <button type="button" role="tab" data-sub="school" aria-selected="false">학군</button>
     </div>
     <div class="re-chips" id="re-chips" role="group" aria-label="보여줄 데이터"></div>
     <div class="re-head">
@@ -272,6 +274,61 @@
         <div class="sup-panel">
           <div class="sup-head"><h3 id="sup-mtab-title">월별 인허가·착공·분양</h3></div>
           <div class="sup-scroll" id="sup-month-table"></div>
+        </div>
+      </div>
+    </div>
+    <div id="re-school" hidden>
+      <!-- 위: 막대 4개 (TOP 7, 2×2) / 아래: 표 4개 (칸이 많아 한 줄에 하나, 제목 클릭 정렬, 학교·동 이름 검색) -->
+      <div class="sch-grid">
+        <div class="sup-panel" id="sch-p1">
+          <div class="sup-head"><h3>학원 많은 지역</h3><span class="sch-unit">국영수 학원 수</span></div>
+          <div class="chart-box sch-chart"><canvas id="chart-sch1" aria-label="학원 많은 지역 TOP 7"></canvas></div>
+          <p class="sch-empty" id="sch-e1" hidden></p>
+        </div>
+        <div class="sup-panel" id="sch-p2">
+          <div class="sup-head"><h3>학원 많은 동</h3><span class="sch-unit">국영수 학원 수</span></div>
+          <div class="chart-box sch-chart"><canvas id="chart-sch2" aria-label="학원 많은 동 TOP 7"></canvas></div>
+          <p class="sch-empty" id="sch-e2" hidden></p>
+        </div>
+        <div class="sup-panel" id="sch-p3">
+          <div class="sup-head"><h3>특목·자사고 진학 많은 동</h3><span class="sch-unit">중학교 졸업생 중 과학고·외고·국제고·자사고 진학자 수</span></div>
+          <div class="chart-box sch-chart"><canvas id="chart-sch3" aria-label="특목·자사고 진학 많은 동 TOP 7"></canvas></div>
+          <p class="sch-empty" id="sch-e3" hidden></p>
+        </div>
+        <div class="sup-panel" id="sch-p4">
+          <div class="sup-head"><h3>서울대·의대 많은 동</h3><span class="sch-unit">고등학교 서울대+의대 합격자 수</span></div>
+          <div class="chart-box sch-chart"><canvas id="chart-sch4" aria-label="서울대·의대 많은 동 TOP 7"></canvas></div>
+          <p class="sch-empty" id="sch-e4" hidden></p>
+        </div>
+      </div>
+      <div class="sch-grid sch-tables">
+        <div class="sup-panel">
+          <div class="sup-head"><h3>[학교] 동별 학교 수</h3>
+            <input type="search" class="sch-q" id="sch-q-dong" data-t="sch-t-dong" placeholder="학교·동 이름 검색" aria-label="동별 학교 수 표 검색">
+            <span class="sch-count" id="sch-n-dong"></span>
+          </div>
+          <div class="sup-scroll sch-scroll" id="sch-t-dong"></div>
+        </div>
+        <div class="sup-panel">
+          <div class="sup-head"><h3>[초] 학년별 학생 수</h3>
+            <input type="search" class="sch-q" id="sch-q-ele" data-t="sch-t-ele" placeholder="학교·동 이름 검색" aria-label="초등학교 표 검색">
+            <span class="sch-count" id="sch-n-ele"></span>
+          </div>
+          <div class="sup-scroll sch-scroll" id="sch-t-ele"></div>
+        </div>
+        <div class="sup-panel">
+          <div class="sup-head"><h3>[중] 특목·자사고 진학 + 학업성취</h3>
+            <input type="search" class="sch-q" id="sch-q-mid" data-t="sch-t-mid" placeholder="학교·동 이름 검색" aria-label="중학교 표 검색">
+            <span class="sch-count" id="sch-n-mid"></span>
+          </div>
+          <div class="sup-scroll sch-scroll" id="sch-t-mid"></div>
+        </div>
+        <div class="sup-panel">
+          <div class="sup-head"><h3>[고] 서울대·의대 + 학업성취</h3>
+            <input type="search" class="sch-q" id="sch-q-high" data-t="sch-t-high" placeholder="학교·동 이름 검색" aria-label="고등학교 표 검색">
+            <span class="sch-count" id="sch-n-high"></span>
+          </div>
+          <div class="sup-scroll sch-scroll" id="sch-t-high"></div>
         </div>
       </div>
     </div>
