@@ -7,6 +7,7 @@
 
 const SCH = {
   data: null, failed: false,
+  missing: false,    // 사이트에 school.json이 아직 없음 (school.yml 첫 실행 전, 404)
   known: new Set(),   // 자료에 있는 경로와 그 윗경로 ('대구광역시', '대구광역시/수성구' …) — KB 지역 키 맞추기용
   tables: {},         // 표마다 {cols, rows} — 정렬·검색 때 이것으로 다시 그린다
   sort: {},           // 표마다 사용자가 고른 정렬 {k, dir} (dir: -1 내림, 1 오름)
@@ -24,6 +25,8 @@ const schColl = new Intl.Collator("ko");
 const schN = (v) => (v == null ? "-" : Number(v).toLocaleString("ko-KR"));
 const schSigned = (v) => (v == null ? "-" : (v > 0 ? "+" : "") + Number(v).toLocaleString("ko-KR"));
 const schDong = (d) => (d === "?" ? "동 모름" : d);
+// 학교알리미 남녀공학 칸은 '남'·'녀'로 와서 화면에서는 남학교·여학교로 (남녀공학은 그대로)
+const schCoedu = (v) => (v === "남" ? "남학교" : v === "녀" ? "여학교" : v ?? "-");
 // 시·도를 뺀 시군구 이름 ('경기도/수원시/영통구' → '수원시 영통구'). 세종처럼 시·도뿐이면 시·도 이름
 const schGu = (p) => { const s = p.split("/"); return s.slice(1).join(" ") || s[0]; };
 // base 아래 경로를 띄어 쓴 이름 ('대구광역시/수성구', base '대구광역시' → '수성구'). 같으면 끝 이름
@@ -39,6 +42,7 @@ function schLoad(d) {
   SCH.known = known;
   SCH.data = d;
   SCH.failed = false;
+  SCH.missing = false;
 }
 
 // KB 지역 키 → 학군 자료 경로. 전국은 "" (전체), '강남11개구' 같은 묶음은 null.
@@ -65,7 +69,10 @@ function schRender(key) {
   const path = schPath(key);
   if (path == null) return stop("학군 자료는 시·군·구를 골라 주세요.");
   const d = SCH.data;
-  if (!d) return stop(SCH.failed ? "학군 자료를 불러오지 못했습니다." : "학군 자료를 불러오는 중…");
+  if (!d) {
+    return stop(SCH.missing ? "학군 자료를 아직 받지 못했습니다 (매주 자동으로 받습니다)."
+      : SCH.failed ? "학군 자료를 불러오지 못했습니다." : "학군 자료를 불러오는 중…");
+  }
   if (!d.schools.length && !Object.keys(d.academy || {}).length && !(d.pending || []).length) {
     return stop("학군 자료를 아직 받지 못했습니다 (매주 자동으로 받는 중).");
   }
@@ -146,7 +153,7 @@ function schRender(key) {
     { k: "students", label: "학생 수", num: true, heat: true },
     { k: "per_class", label: "학급당", num: true, heat: true, fmt: one },
   ], rowsOf("초").map((r) => { (r.g || []).forEach((v, i) => { r[`g${i + 1}`] = v; }); return r; }));
-  schTable("sch-t-mid", [...base, { k: "coedu", label: "남녀공학" },
+  schTable("sch-t-mid", [...base, { k: "coedu", label: "남녀공학", fmt: schCoedu },
     { k: "grad", label: "졸업생 수", num: true, heat: true },
     { k: "sci", label: "과학고", num: true, heat: true },
     { k: "flang", label: "외고(외고+국제고)", num: true, heat: true },
@@ -155,7 +162,7 @@ function schRender(key) {
     { k: "tm_rate", label: "진학률(합산÷졸업생)", num: true, heat: true, fmt: pct },
     { k: "achieve", label: "학업성취", num: true, heat: true, fmt: ach },
   ], rowsOf("중"));
-  schTable("sch-t-high", [...base, { k: "coedu", label: "남녀공학" },
+  schTable("sch-t-high", [...base, { k: "coedu", label: "남녀공학", fmt: schCoedu },
     { k: "grad", label: "졸업생 수", num: true, heat: true, sort0: !meta.snu_year },
     { k: "med", label: "의대(의치한수약)", num: true, heat: true },
     { k: "snu", label: "서울대", num: true, heat: true },
@@ -172,7 +179,10 @@ function schRender(key) {
     (meta.academy_at ? `학원: ${day(meta.academy_at)} 기준,` : "학원: 전국을 아직 다 받지 못했고,") +
       " 국영수(입시·검정 및 보습) 학원만 셌습니다(1인 교습소·예체능 학원 제외). 동을 못 찾은 학원은 '학원 많은 지역' 합계에만 들어갑니다.",
     meta.grade_year ? `학생 수: 학교알리미 ${meta.grade_year}년 공시. 증감수 = 6학년 − 3학년 (플러스면 고학년이 늘어나는 곳).` : "",
-    meta.career_year ? `특목·자사고 진학: 학교알리미 공개용데이터 ${meta.career_year}년 공시 (전년도 2월 졸업생).` : "특목·자사고 진학: 자료가 아직 없습니다.",
+    meta.career_year
+      ? `특목·자사고 진학: 학교알리미 공개용데이터 ${meta.career_year}년 공시 (${meta.career_year}년 2월 졸업생). ` +
+        "과학고 숫자에 영재학교 진학은 따로 나오지 않아 빠져 있습니다."
+      : "특목·자사고 진학: 자료가 아직 없습니다.",
     meta.achieve_term
       ? `학업성취: ${meta.achieve_term} 공시, 국어·영어·수학 A(우수) 비율의 전국 백분위(100 = 전국 최상위). 내신 기반이라 학교마다 시험 난이도 차이가 있어 보조 지표.`
       : "학업성취: 에듀데이터서비스 자료 신청 중 (받으면 표시).",

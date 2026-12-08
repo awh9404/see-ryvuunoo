@@ -650,8 +650,12 @@ async function reInit() {
     } catch { /* 입주물량을 못 받아도 나머지는 그대로 */ }
     // 학군 (school.js): 학교 수천 곳이라 커서, 기다리지 않고 받아 두었다가 다 오면 학군 탭을 다시 그린다
     fetch(window.STATIC_SCHOOL_URL ? `${window.STATIC_SCHOOL_URL}?t=${Date.now()}` : "/api/school")
-      .then((x) => x.json())
-      .then((s) => { if (Array.isArray(s.schools)) schLoad(s); else SCH.failed = true; })
+      .then((x) => {
+        if (x.status === 404) { SCH.missing = true; return null; }   // 사이트: school.yml 첫 실행 전이라 school.json이 아직 없음
+        if (!x.ok) throw new Error(`HTTP ${x.status}`);
+        return x.json();
+      })
+      .then((s) => { if (SCH.missing) return; if (Array.isArray(s?.schools)) schLoad(s); else SCH.failed = true; })
       .catch(() => { SCH.failed = true; })
       .finally(() => { if (re.sub === "school" && re.region) reRender(); });
   } catch (e) {
