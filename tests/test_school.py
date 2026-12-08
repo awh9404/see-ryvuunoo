@@ -146,6 +146,18 @@ class SiCallTest(unittest.TestCase):
             with self.assertRaises(school.Transient):
                 school.si_call("K", "0", "11680", "02", 2026)
 
+    def test_key_scrubbed_from_api_message(self):      # 응답이 키를 되돌려 줘도 오류 메시지에 남지 않게
+        fake = Fake({("0", "02"): {"resultCode": "fail", "resultMsg": "인증키 SI-SECRET 오류"}})
+        with mock.patch.object(school, "_open", fake):
+            with self.assertRaises(school.Transient) as cm:
+                school.si_call("SI-SECRET", "0", "11680", "02", 2026)
+        self.assertNotIn("SI-SECRET", str(cm.exception))
+        self.assertIn("인증키", str(cm.exception))
+        with mock.patch.object(school, "_open", lambda url: json.dumps({"RESULT": {"CODE": "ERR NEIS-SECRET"}}).encode()):
+            with self.assertRaises(school.Transient) as cm:
+                school.neis_call("NEIS-SECRET", "B10")
+        self.assertNotIn("NEIS-SECRET", str(cm.exception))
+
 
 class OpenTest(unittest.TestCase):
     URL = "https://x.test/api?apiKey=SECRET&KEY=SECRET"
@@ -174,6 +186,28 @@ class OpenTest(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         e, calls = self._boom(err(403))
         self.assertEqual((len(calls), str(e)), (1, "HTTP 403"))
+
+    def test_http_client_errors_retried_like_5xx(self):   # IncompleteRead·BadStatusLine은 OSError가 아님
+        import http.client
+        e, calls = self._boom(http.client.IncompleteRead(b"partial " + self.URL.encode()))
+        self.assertEqual((len(calls), str(e)), (3, "응답 없음 (IncompleteRead)"))
+        self.assertIsNone(e.__context__)
+        e, calls = self._boom(http.client.BadStatusLine("bad " + self.URL))
+        self.assertEqual((len(calls), str(e)), (3, "응답 없음 (BadStatusLine)"))
+
+    def test_incomplete_read_while_reading_body(self):
+        import http.client
+
+        class R:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): raise http.client.IncompleteRead(b"SECRET")
+        with mock.patch.object(school.urllib.request, "urlopen", lambda url, timeout=None: R()), \
+             mock.patch.object(school.time, "sleep"):
+            with self.assertRaises(school.Transient) as cm:
+                school._open(self.URL)
+        self.assertIsNone(cm.exception.__context__)
+        self.assertNotIn("SECRET", repr(cm.exception))
 
     def test_success_returns_bytes(self):
         class R:
@@ -242,6 +276,65 @@ class StateTest(unittest.TestCase):
         st, _ = run_update(si={("0", "02"): si_ok([closed, new]), ("09", "02"): si_ok([zero])})
         self.assertEqual(list(st["schools"]), ["S2-02"])
         self.assertEqual(st["grades"]["S2-02"]["s"], [0] * 6)
+
+    def test_abolished_school_skipped(self):        # 은혜초(폐교) 모양: CLOSE_YN은 N, 폐교 표시는 ABSCH_YN=Y
+        gone = dict(SCHOOL_GN, SCHUL_CODE="S010002022", SCHUL_NM="은혜초등학교", CLOSE_YN="N", ABSCH_YN="Y",
+                    ABSCH_YMD="20200731")
+        open_ = dict(SCHOOL_GN, ABSCH_YN="N", ABSCH_YMD=None)
+        gone_mid = dict(gone, SCHUL_CODE="M1")
+        st, _ = run_update(si={("0", "02"): si_ok([gone, open_]), ("0", "03"): si_ok([gone_mid]),
+                               ("09", "02"): si_ok([GRADE_GN])})
+        self.assertEqual(list(st["schools"]), ["S010000737-02"])
+        self.assertEqual(list(st["grades"]), ["S010000737-02"])
+
+    def test_all_zero_answer_keeps_old_schools(self):     # 있던 시군구가 갑자기 0곳 → 일시 오류, 옛 자료 그대로
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN]), ("09", "02"): si_ok([GRADE_GN])})
+        st["sgg_done"]["11680"] = 5
+        st, _ = run_update(si={}, state=st)
+        self.assertEqual(list(st["schools"]), ["S010000737-02"])
+        self.assertEqual(list(st["grades"]), ["S010000737-02"])
+        self.assertEqual(st["sgg_done"]["11680"], 5)
+        self.assertEqual(len(st["errors"]), 1)
+        self.assertIn("11680", st["errors"][0])
+        self.assertEqual(st["last_run"]["sgg"], 0)
+
+    def test_malformed_school_reply_is_error_and_others_continue(self):
+        def fake(url):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+            if "schoolinfo" not in url:
+                return json.dumps(NEIS_NONE).encode()
+            if q["sggCode"] == "11680" and q["apiType"] == "0" and q["schulKndCode"] == "02":
+                return json.dumps(si_ok([{"SCHUL_CODE": "S1"}, "글자"])).encode()   # 목록 안에 사전이 아닌 것
+            if q["sggCode"] == "27260" and q["apiType"] == "0" and q["schulKndCode"] == "02":
+                return json.dumps(si_ok([dict(SCHOOL_GN, SCHUL_CODE="T1")])).encode()
+            return json.dumps(NO_DATA).encode()
+        with mock.patch.object(school, "_open", fake):
+            st = school.update(KEYS, None, only=["11680", "27260"])
+        self.assertEqual(list(st["schools"]), ["T1-02"])
+        self.assertEqual(list(st["sgg_done"]), ["27260"])
+        self.assertEqual(st["errors"], ["11680: 학교알리미 응답 모양 이상 (AttributeError)"])
+        self.assertEqual(st["last_run"], {"sgg": 1, "academy": True})
+
+    def test_malformed_neis_reply_is_error_and_schools_continue(self):
+        broken = {"acaInsTiInfo": [{"head": [{"list_total_count": "많음"}]}]}   # 숫자가 아님
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN])}, neis={("B10", "1"): broken})
+        self.assertEqual(st["errors"], ["학원 B10: 나이스 B10: 응답 모양 이상 (ValueError)"])
+        self.assertEqual(list(st["schools"]), ["S010000737-02"])
+        self.assertIn("11680", st["sgg_done"])
+        for reply in ({"acaInsTiInfo": []}, {"acaInsTiInfo": [{"head": []}]}, {"acaInsTiInfo": "x"},
+                      {"acaInsTiInfo": [{"head": [{"list_total_count": 1}]}, {"row": ["x"]}]}, {"RESULT": "x"}):
+            with mock.patch.object(school, "_open", lambda url, r=reply: json.dumps(r).encode()):
+                with self.assertRaises(school.Transient) as cm:
+                    school.neis_call("NEIS-SECRET", "B10")
+            self.assertIn("응답 모양 이상", str(cm.exception))
+            self.assertIsNone(cm.exception.__context__)
+
+    def test_academy_days_is_six(self):              # at은 받기가 끝날 때 찍힘 → 7이면 매주 실행이 한 주씩 건너뜀
+        self.assertEqual(school.ACADEMY_DAYS, 6)
+        st = dict(school.empty_state(), academy={"at": time.time() - 6.5 * 86400, "by_sgg": {}})
+        with mock.patch.object(school, "_open", Fake()) as f, mock.patch.object(school, "_sgg_codes", return_value=[]):
+            school.update(KEYS, st)
+        self.assertTrue([u for u in f.urls if "neis" in u])
 
     def test_same_code_in_middle_and_high_both_kept(self):
         mid = dict(SCHOOL_GN, SCHUL_CODE="X")
@@ -471,13 +564,27 @@ class OutputTest(unittest.TestCase):
         o = run_output(out_state(), [srow(2026, "대구", "없는고등학교", 1, 2)])
         self.assertEqual(o["meta"]["unmatched"], ["대구 없는고등학교"])
 
-    def test_snu_latest_year_and_code(self):
-        rows = [srow(2024, "대구광역시", "중앙고등학교", 1, 1), srow(2026, "대구", "중앙고등학교", 5, 6),
-                srow(2025, "", "아무이름", 9, 9, code="C")]
+    def test_snu_matched_by_code(self):
+        rows = [srow(2026, "대구", "중앙고등학교", 5, 6), srow(2026, "", "아무이름", 9, 9, code="C")]
         o = run_output(out_state(), rows)
         m = self.by_key(o)
         self.assertEqual(m[("D", "고")]["snu"], 5)
         self.assertEqual(m[("C", "고")]["snu"], 9)      # school_code로 맞춤
+
+    def test_snu_only_newest_year_rows(self):           # R20: 여러 해가 섞이지 않게 가장 최근 연도 줄만
+        rows = [srow(2024, "대구광역시", "중앙고등학교", 1, 1), srow(2026, "대구", "중앙고등학교", 5, 6),
+                srow(2025, "", "아무이름", 9, 9, code="C"),          # 옛 연도에만 있는 학교 → 숫자 없음
+                srow(2025, "광주", "광주고", None, 4),                 # 옛 연도 줄은 못 맞춘 목록에도 안 나옴
+                srow(2025, "대구", "없는고등학교", 1, 1),
+                srow(2026, "광주", "광주고", 2, 3)]
+        o = run_output(out_state(), rows)
+        m = self.by_key(o)
+        self.assertEqual((m[("D", "고")]["snu"], m[("D", "고")]["med"]), (5, 6))
+        self.assertEqual((m[("E", "고")]["snu"], m[("E", "고")]["med"]), (2, 3))
+        self.assertEqual((m[("C", "고")]["snu"], m[("C", "고")]["med"]), (None, None))
+        self.assertEqual(sum((s["snu"] or 0) + (s["med"] or 0) for s in o["schools"]), 5 + 6 + 2 + 3)
+        self.assertEqual(o["meta"]["snu_year"], 2026)
+        self.assertEqual(o["meta"]["unmatched"], [])
 
     def test_shared_code_two_schools_snu_only_high(self):
         o = run_output(out_state(), [srow(2026, "대구", "병설중", 3, 3, code="B")])
@@ -499,10 +606,18 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(m[("C", "고")]["snu"], 7)
         self.assertEqual(o["meta"]["unmatched"], ["전남 광주고"])   # 광주고는 광주, 전남엔 없음
 
-    def test_snu_year_only_from_used_rows(self):
+    def test_snu_year_is_newest_year_in_file(self):     # R20: 최근 연도 줄이 하나도 안 맞아도 연도는 그 해, 옛 해는 안 씀
         rows = [srow(2025, "대구", "중앙고등학교", 1, 1), srow(2027, "대구", "없는고등학교", 1, 1)]
         o = run_output(out_state(), rows)
-        self.assertEqual(o["meta"]["snu_year"], 2025)
+        self.assertEqual(o["meta"]["snu_year"], 2027)
+        self.assertTrue(all(s["snu"] is None for s in o["schools"]))
+        self.assertEqual(o["meta"]["unmatched"], ["대구 없는고등학교"])
+
+    def test_snu_year_ignores_bad_lines(self):
+        rows = [srow(2026, "대구", "중앙고등학교", 1, 1), {"bad": "경북고"}]
+        o = run_output(out_state(), rows)
+        self.assertEqual(o["meta"]["snu_year"], 2026)
+        self.assertEqual(o["meta"]["unmatched"], ["경북고 (줄 형식 오류)"])
 
     def test_snu_ambiguous_same_name_same_sido(self):
         st = out_state()
@@ -534,15 +649,90 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(rows, [{"year": 2026, "sido": "대구", "school": "경북고", "school_code": "", "snu": 10, "med": 20}])
         self.assertEqual(run_output(school.empty_state())["meta"]["snu_year"], None)
 
+    def test_load_snu_med_excel_cp949(self):            # 엑셀에서 저장하면 cp949
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.csv"
+            p.write_bytes("year,sido,school,school_code,snu,med,source\r\n2026,대구,경북고,,10,20,기사\r\n".encode("cp949"))
+            rows = school.load_snu_med(p)
+        self.assertEqual(rows, [{"year": 2026, "sido": "대구", "school": "경북고", "school_code": "", "snu": 10, "med": 20}])
+
+    def test_snu_med_unreadable_bytes_reported_not_raised(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.csv"
+            p.write_bytes(b"year,sido,school\n2026,\xff\xfe\xff,\x80\x80\n")
+            self.assertEqual(school.load_snu_med(p), [{"error": school.SNU_FORMAT_ERROR}])
+            with mock.patch.object(school, "SNU_MED", p), \
+                 mock.patch.object(school.molit, "load_codes", return_value=CODES), \
+                 mock.patch.object(school, "load_dong_index", return_value=({}, DONG)):
+                o = school.output(out_state())
+        self.assertEqual(o["meta"]["unmatched"], ["snu_med.csv 글자 형식 오류 (UTF-8로 저장해 주세요)"])
+        self.assertIsNone(o["meta"]["snu_year"])
+        self.assertTrue(all(s["snu"] is None for s in o["schools"]))
+
 
 class MainTest(unittest.TestCase):
-    def run_main(self, env, cfg=None):
+    ENV = {"SCHOOLINFO_API_KEY": "SECRET-SI-1", "NEIS_API_KEY": "SECRET-NE-2"}
+
+    def run_main(self, env, cfg=None, update=None, cache=None):
         import io
         from contextlib import redirect_stderr, redirect_stdout
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.dict("os.environ", env, clear=True),                 mock.patch.object(school, "load_config_keys", return_value=cfg or {}),                 mock.patch.object(school, "load_cache", return_value=None),                 mock.patch.object(school, "save_cache") as sv,                 mock.patch.object(school, "update", return_value=school.empty_state()) as up,                 redirect_stdout(out), redirect_stderr(err):
+        up_kw = {"side_effect": update} if update else {"return_value": school.empty_state()}
+        with mock.patch.dict("os.environ", env, clear=True), \
+             mock.patch.object(school, "load_config_keys", return_value=cfg or {}), \
+             mock.patch.object(school, "load_cache", return_value=cache), \
+             mock.patch.object(school, "save_cache") as sv, \
+             mock.patch.object(school, "_sgg_codes", return_value=["11680", "27260"]), \
+             mock.patch.object(school, "update", **up_kw) as up, \
+             redirect_stdout(out), redirect_stderr(err):
             code = school.main()
         return code, up, sv, out.getvalue() + err.getvalue()
+
+    def test_main_saves_partial_state_when_update_crashes(self):
+        def crash(keys, state, **kw):     # 시군구 하나를 받은 뒤 예상 못 한 예외 (메시지에 키·주소)
+            state["schools"]["S1-02"] = {"sgg": "11680"}
+            state["sgg_done"]["11680"] = 1
+            raise RuntimeError("boom https://x.test/?apiKey=SECRET-SI-1")
+        old = dict(school.empty_state(), sgg_done={"27260": 1})
+        code, up, sv, text = self.run_main(self.ENV, update=crash, cache=old)
+        self.assertEqual(code, 1)
+        sv.assert_called_once()
+        saved = sv.call_args.args[0]
+        self.assertEqual(saved["sgg_done"], {"27260": 1, "11680": 1})
+        self.assertIn("S1-02", saved["schools"])
+        self.assertIn("받기가 중간에 멈춤 (RuntimeError)", saved["errors"])
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn("SECRET", json.dumps(saved))
+
+    def test_main_fails_when_nothing_received_and_errors(self):
+        def all_fail(keys, state, **kw):
+            state["errors"] = [f"{s}: HTTP 403" for s in range(25)]
+            state["last_run"] = {"sgg": 0, "academy": False}
+            return state
+        code, _, sv, text = self.run_main(self.ENV, update=all_fail)
+        self.assertEqual(code, 1)
+        sv.assert_called_once()
+        self.assertIn("오류 25건", text)
+        self.assertIn("19: HTTP 403", text)
+        self.assertNotIn("20: HTTP 403", text)     # 처음 20건만
+
+    def test_main_ok_when_some_progress_with_errors(self):
+        def some(keys, state, **kw):
+            state["errors"] = ["11680: HTTP 500"]
+            state["last_run"] = {"sgg": 0, "academy": True}
+            return state
+        code, _, _, text = self.run_main(self.ENV, update=some)
+        self.assertEqual(code, 0)
+        self.assertIn("11680: HTTP 500", text)
+
+    def test_main_ok_when_nothing_due(self):
+        def nothing(keys, state, **kw):
+            state["errors"] = []
+            state["last_run"] = {"sgg": 0, "academy": False}
+            return state
+        code, _, _, text = self.run_main(self.ENV, update=nothing)
+        self.assertEqual(code, 0)
+        self.assertNotIn("오류", text)
 
     def test_main_uses_env_keys(self):
         code, up, sv, text = self.run_main({"SCHOOLINFO_API_KEY": "SECRET-SI-1", "NEIS_API_KEY": "SECRET-NE-2",
@@ -569,6 +759,40 @@ class MainTest(unittest.TestCase):
         sv.assert_not_called()
         self.assertNotIn("SECRET-NE-2", text)
         self.assertIn("SCHOOLINFO_API_KEY", text)
+
+
+class BuildTest(unittest.TestCase):
+    def test_school_failure_does_not_block_build(self):   # 학군이 실패해도 다른 탭 배포는 그대로
+        import io
+        import os
+        from contextlib import redirect_stdout
+        import build
+        live = {"errors": [], "mode": "live", "series": {}, "updated_at": "t"}
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ"), \
+             mock.patch.object(build, "OUT", Path(d) / "site"), \
+             mock.patch.object(build, "load_keys", return_value={"ecos_api_key": "e", "fred_api_key": "f", "kosis_api_key": ""}), \
+             mock.patch.object(build.dataset, "load_cache", return_value=None), \
+             mock.patch.object(build.dataset, "collect", return_value={}), \
+             mock.patch.object(build.dataset, "build", return_value=live), \
+             mock.patch.object(build.kb, "load_cache", return_value=None), \
+             mock.patch.object(build.kb, "fetch", return_value={"source_file": "x", "regions": {}}), \
+             mock.patch.object(build.molit, "load_cache", return_value=None), \
+             mock.patch.object(build.permits, "load_cache", return_value=None), \
+             mock.patch.object(build.school, "load_cache", return_value={"version": 2}), \
+             mock.patch.object(build.school, "output", side_effect=UnicodeDecodeError("cp949", b"\xff", 0, 1, "x")), \
+             redirect_stdout(out):
+            for k in ("GITHUB_ACTIONS", "PREV_CACHE_URL", "PREV_KB_URL"):
+                os.environ.pop(k, None)
+            code = build.main()
+            site = Path(d) / "site"
+            files = {p.name for p in site.iterdir()}
+        self.assertEqual(code, 0)
+        self.assertIn("kb.json", files)
+        self.assertIn("data.json", files)
+        self.assertNotIn("school.json", files)
+        self.assertIn("[학군 실패]", out.getvalue())
+        self.assertIn("완료", out.getvalue())
 
 
 class ProgressTest(unittest.TestCase):

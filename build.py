@@ -117,12 +117,16 @@ def main() -> int:
         print("세움터 인허가 자료가 아직 없습니다 (permits.yml이 받는 중)")
 
     # 학군(학교·학년별·학원): 받기는 school.yml(매주)이 맡고, 여기서는 화면용으로만 바꾼다.
-    sst = school.mirror() if os.environ.get("GITHUB_ACTIONS") else school.load_cache()
-    if sst:
-        (OUT / "school.json").write_text(json.dumps(school.output(sst), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        print(f"학군 진행: {school.progress(sst)}")
-    else:
-        print("학군 자료가 아직 없습니다 (school.yml이 받는 중)")
+    # 학군 쪽이 실패해도(예: 손으로 고친 snu_med.csv) 다른 탭 배포는 막지 않는다 (school.json만 빠짐).
+    try:
+        sst = school.mirror() if os.environ.get("GITHUB_ACTIONS") else school.load_cache()
+        if sst:
+            (OUT / "school.json").write_text(json.dumps(school.output(sst), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            print(f"학군 진행: {school.progress(sst)}")
+        else:
+            print("학군 자료가 아직 없습니다 (school.yml이 받는 중)")
+    except Exception as e:  # noqa: BLE001
+        print(f"[학군 실패] 학군 화면 자료를 만들지 못했습니다 ({type(e).__name__}). 다른 탭은 그대로 배포합니다.")
     print(f"완료: {OUT} (지표 {len(out['series'])}개, 갱신 {out['updated_at']})")
     return 0
 

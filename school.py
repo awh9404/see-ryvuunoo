@@ -4,13 +4,15 @@
 - 국영수 학원 = 학원(교습소 제외) + 개원 + 분야 '입시.검정 및 보습'
 - 학교알리미 openApi.do (2026-12-08 확인): 2026년에 받은 키는 시·도 통째로 못 부른다 → sggCode(시군구 5자리) 필수.
   sidoCode = 시군구 앞 2자리 (광주·전남 합친 12도 그대로 통함), ADRCD_CD 앞 5자리 = 시군구 (어긋남 없음).
-  apiType 0 = 학교 기본(종류 02 초·03 중·04 고), 09 = 학년별 학생·학급 수. 폐교(CLOSE_YN=Y)는 09에 없어서 뺀다.
+  apiType 0 = 학교 기본(종류 02 초·03 중·04 고), 09 = 학년별 학생·학급 수. 폐교는 09에 없어서 뺀다 —
+  폐교 표시는 ABSCH_YN=Y (2026-12-09 은평구 확인: 폐교한 은혜초도 CLOSE_YN은 N, ABSCH_YN은 Y·ABSCH_YMD는 폐교일).
   pbanYr는 올해 → 아직 공시 전이면("공시되지 않은 항목") 작년.
 - 나이스 acaInsTiInfo: 시·도교육청 17곳(광주 F10, 전남 Q10은 통합 뒤에도 따로) 코드로, 1000건씩.
 """
 from __future__ import annotations
 
 import csv
+import http.client
 import json
 import re
 import sys
@@ -35,7 +37,7 @@ STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/school-data/
 VERSION = 2
 UNKNOWN = "?"
 REFRESH_DAYS = 30       # 시군구마다 이만큼 지나면 학교·학년을 다시 받는다
-ACADEMY_DAYS = 7        # 학원은 이만큼 지나면 17곳 전부 다시
+ACADEMY_DAYS = 6        # 학원은 이만큼 지나면 17곳 전부 다시 (at은 받기가 끝날 때 찍혀서, 7이면 매주 실행이 한 주씩 건너뜀)
 KINDS = {"02": "초", "03": "중", "04": "고"}
 # 시군구 앞 2자리 → 시·도교육청 (광주·전남은 합친 12가 두 교육청에 걸침)
 OFFICES = {"11": ["B10"], "26": ["C10"], "27": ["D10"], "28": ["E10"], "12": ["F10", "Q10"], "30": ["G10"],
@@ -161,7 +163,7 @@ def _open(url: str) -> bytes:
             if e.code not in (500, 502, 503, 504):
                 fail = f"HTTP {e.code}"
                 break
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:   # HTTPException: IncompleteRead·BadStatusLine 등 (OSError 아님)
             fail = f"응답 없음 ({type(e).__name__})"
         if i < 2:
             time.sleep(3 * (i + 1))
@@ -192,6 +194,8 @@ def si_call(key: str, api_type: str, sgg5: str, knd: str, year: int | None = Non
     if d.get("resultCode") == "success":
         return d.get("list") or []
     msg = str(d.get("resultMsg", ""))
+    if key:
+        msg = msg.replace(key, "")   # 응답이 키를 되돌려 주더라도 오류 메시지에 남지 않게
     if "데이터가 존재하지 않습니다" in msg:
         return []
     if "공시되지 않은" in msg:
@@ -208,18 +212,27 @@ def neis_call(key: str, atpt: str, stop_at: float = float("inf")) -> list[dict]:
         q = urllib.parse.urlencode({"KEY": key, "Type": "json", "pIndex": page, "pSize": 1000,
                                     "ATPT_OFCDC_SC_CODE": atpt})
         d = _json(_open(NEIS_URL + "?" + q))
-        if "acaInsTiInfo" not in d:
-            code = str((d.get("RESULT") or {}).get("CODE", "?"))
+        code, bad = None, None
+        try:   # 모양이 이상한 응답 → 이 교육청만 Transient (예외 이름만, 블록 밖에서 던진다)
+            if "acaInsTiInfo" not in d:
+                code = str((d.get("RESULT") or {}).get("CODE", "?"))
+            else:
+                parts = d["acaInsTiInfo"]
+                total = int(parts[0]["head"][0]["list_total_count"])
+                rows = parts[1].get("row", []) if len(parts) > 1 else []
+                got = [{k: r.get(k) for k in ("ACA_INSTI_SC_NM", "REG_STTUS_NM", "REALM_SC_NM", "FA_RDNMA", "FA_RDNDA")}
+                       for r in rows]
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError) as e:
+            bad = type(e).__name__
+        if bad:
+            raise Transient(f"나이스 {atpt}: 응답 모양 이상 ({bad})")
+        if code is not None:
             if code == "INFO-200":
                 return out
-            raise Transient(f"나이스 {atpt}: {code}")
-        parts = d["acaInsTiInfo"]
-        total = int(parts[0]["head"][0]["list_total_count"])
-        rows = parts[1].get("row", []) if len(parts) > 1 else []
-        if not rows and len(out) < total:
+            raise Transient(f"나이스 {atpt}: {code.replace(key, '') if key else code}")
+        if not got and len(out) < total:
             raise Transient(f"나이스 {atpt}: 빈 쪽 {page}")
-        out += [{k: r.get(k) for k in ("ACA_INSTI_SC_NM", "REG_STTUS_NM", "REALM_SC_NM", "FA_RDNMA", "FA_RDNDA")}
-                for r in rows]
+        out += got
         if len(out) >= total:
             return out
         page += 1
@@ -264,14 +277,11 @@ def _num(v):
         return 0
 
 
-def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict, dict]:
-    """한 시군구의 (학교, 학년별 — 연도 y 포함). 하나라도 실패하면 Transient — 일부만 저장하지 않게."""
+def _parse_sgg(sgg5: str, by_kind: dict[str, list], grade_rows: list, y: int) -> tuple[dict, dict]:
     schools, grades = {}, {}
     for knd, label in KINDS.items():
-        if time.time() > stop_at:
-            raise OutOfTime()
-        for r in si_call(key, "0", sgg5, knd):
-            if r.get("CLOSE_YN") == "Y" or not r.get("SCHUL_CODE"):
+        for r in by_kind[knd]:
+            if r.get("CLOSE_YN") == "Y" or r.get("ABSCH_YN") == "Y" or not r.get("SCHUL_CODE"):   # ABSCH_YN = 폐교
                 continue
             adr = str(r.get("ADRCD_CD") or "")
             schools[f"{r['SCHUL_CODE']}-{knd}"] = {   # 중·고 병설은 SCHUL_CODE가 같아서 종류를 붙인다
@@ -279,6 +289,23 @@ def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict
                 "dong": dong_code(adr) if len(adr) == 10 else None,
                 "fond": r.get("FOND_SC_CODE"), "coedu": r.get("COEDU_SC_CODE"),
                 "lat": r.get("LTTUD"), "lng": r.get("LGTUD")}
+    for r in grade_rows:
+        skey = f"{r.get('SCHUL_CODE')}-02"
+        if skey in schools:
+            per = r.get("COL_SUM")
+            grades[skey] = {"y": y, "code": r["SCHUL_CODE"], "s": [_num(r.get(f"COL_S{i}")) for i in range(1, 7)],
+                            "per_class": per if isinstance(per, (int, float)) else None}
+    return schools, grades
+
+
+def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict, dict]:
+    """한 시군구의 (학교, 학년별 — 연도 y 포함). 하나라도 실패하면 Transient — 일부만 저장하지 않게.
+    응답 모양이 이상해도(칸 없음·목록 아님 등) Transient — 그 시군구만 오류로 남고 나머지는 계속 받는다."""
+    by_kind = {}
+    for knd in KINDS:
+        if time.time() > stop_at:
+            raise OutOfTime()
+        by_kind[knd] = si_call(key, "0", sgg5, knd)
     y = date.today().year
     if time.time() > stop_at:
         raise OutOfTime()
@@ -289,13 +316,12 @@ def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict
         if time.time() > stop_at:
             raise OutOfTime() from None
         rows = si_call(key, "09", sgg5, "02", y)
-    for r in rows:
-        key = f"{r.get('SCHUL_CODE')}-02"
-        if key in schools:
-            per = r.get("COL_SUM")
-            grades[key] = {"y": y, "code": r["SCHUL_CODE"], "s": [_num(r.get(f"COL_S{i}")) for i in range(1, 7)],
-                                       "per_class": per if isinstance(per, (int, float)) else None}
-    return schools, grades
+    bad = None
+    try:
+        return _parse_sgg(sgg5, by_kind, rows, y)
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError) as e:
+        bad = type(e).__name__
+    raise Transient(f"학교알리미 응답 모양 이상 ({bad})")
 
 
 def _fetch_academy(key: str, only: list[str] | None, state: dict, stop_at: float) -> None:
@@ -320,20 +346,24 @@ def _fetch_academy(key: str, only: list[str] | None, state: dict, stop_at: float
     by_sgg = dict(ac.get("by_sgg") or {})
     by_sgg.update(academy_counts(rows, load_dong_index()))
     state["academy"] = {"at": ac.get("at", 0), "by_sgg": by_sgg}
+    state.setdefault("last_run", {})["academy"] = True
     if not failed and not only:
         state["academy"]["at"] = time.time()
 
 
 def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[str] | None = None) -> dict:
-    """학교·학년별은 30일 넘은 시군구(처음이면 전부)를 오래된 순서로, 학원은 7일마다 17곳 전부 받는다.
+    """학교·학년별은 30일 넘은 시군구(처음이면 전부)를 오래된 순서로, 학원은 6일 넘으면(매주 실행마다) 17곳 전부 받는다.
 
     keys: config.json과 같은 이름 {"schoolinfo_api_key", "neis_api_key"} (호출하는 쪽이 환경변수 SCHOOLINFO_API_KEY·
           NEIS_API_KEY를 먼저 보고 없으면 config.json). 키는 출력·로그·오류 메시지에 절대 넣지 않는다.
     only: 시군구 코드 목록이면 그 시군구만, 학원도 그 시·도 교육청만 (확인용).
     진로(career)는 data/career.csv를 매번 읽는다(받지 않음). 시군구는 학교·학년별을 다 받았을 때만 sgg_done에 넣는다.
+    받은 state를 그 자리에서 고친다 (버전이 맞을 때) — 중간에 멈춰도 그때까지 받은 시군구는 남는다.
+    last_run: 이번 실행에서 새로 받은 {"sgg": 시군구 수, "academy": 학원 수를 새로 넣었는지} (main이 실패 판정에 씀).
     """
     state = state if state and state.get("version") == VERSION else empty_state()
     state["errors"] = []
+    state["last_run"] = {"sgg": 0, "academy": False}
     stop_at = time.time() + deadline_s
     try:
         state["career"] = load_career()
@@ -362,12 +392,17 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
             except Transient as e:
                 state["errors"].append(f"{sgg5}: {e}")
                 continue
-            for c in [c for c, v in state["schools"].items() if v.get("sgg") == sgg5]:
+            old = [c for c, v in state["schools"].items() if v.get("sgg") == sgg5]
+            if old and not schools:   # 있던 시군구가 초·중·고 모두 0곳 → 일시 오류로 보고 옛 자료를 둔다
+                state["errors"].append(f"{sgg5}: 학교알리미가 학교 0곳으로 답함 (옛 자료 그대로, 다음에 다시)")
+                continue
+            for c in old:
                 state["schools"].pop(c)
                 state["grades"].pop(c, None)
             state["schools"].update(schools)
             state["grades"].update(grades)
             state["sgg_done"][sgg5] = int(time.time())
+            state["last_run"]["sgg"] += 1
     state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     return state
 
@@ -386,12 +421,24 @@ def _sido_key(name: str) -> str:
     return _SIDO_SHORT.get(name, name)
 
 
+SNU_FORMAT_ERROR = "snu_med.csv 글자 형식 오류 (UTF-8로 저장해 주세요)"
+
+
 def load_snu_med(path: Path | None = None) -> list[dict]:
-    """[{"year", "sido", "school", "school_code", "snu", "med"}]. 머리줄·# 주석줄·빈 줄은 건너뜀. 파일이 없으면 []."""
+    """[{"year", "sido", "school", "school_code", "snu", "med"}]. 머리줄·# 주석줄·빈 줄은 건너뜀. 파일이 없으면 [].
+    UTF-8로 못 읽으면 엑셀 저장 형식(cp949)으로. 둘 다 안 되면 자료 줄 없이 [{"error": 안내}] (unmatched에 나옴)."""
     try:
-        text = (path or SNU_MED).read_text(encoding="utf-8-sig")
+        raw = (path or SNU_MED).read_bytes()
     except OSError:
         return []
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            pass
+    else:
+        return [{"error": SNU_FORMAT_ERROR}]
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
     out = []
     for r in csv.DictReader(lines):
@@ -410,10 +457,17 @@ def _sido_of(sgg5: str, names: dict[str, str]) -> str:
     return molit.region_path(name)[0] if name else ""
 
 
+def snu_newest_year(rows: list[dict]) -> int | None:
+    """snu_med.csv에서 가장 최근 연도 (형식 오류 줄 빼고). 이 연도 줄만 쓴다."""
+    return max((r["year"] for r in rows if "year" in r), default=None)
+
+
 def match_snu_med(rows: list[dict], schools: dict[str, dict]) -> tuple[dict[str, dict], list[str]]:
     """고등학교(-04)에만. school_code가 있으면 그 학교코드로, 없으면 (시·도, 학교 이름) 정확히 일치로.
-    {학교키: {"snu", "med", "year"}}, 못 맞춘 "시·도 학교이름" 목록. 같은 학교 여러 연도면 가장 최근."""
+    {학교키: {"snu", "med", "year"}}, 못 맞춘 "시·도 학교이름" 목록.
+    가장 최근 연도의 줄만 쓴다 (여러 해가 섞이지 않게) — 옛 연도 줄은 통째로 무시, 최근 연도에 없는 학교는 숫자 없음."""
     names = molit.load_codes()
+    newest = snu_newest_year(rows)
     by_code, by_name = {}, {}
     for key, s in schools.items():
         if s.get("knd") != "고":
@@ -422,7 +476,7 @@ def match_snu_med(rows: list[dict], schools: dict[str, dict]) -> tuple[dict[str,
         by_name.setdefault((_sido_key(_sido_of(s.get("sgg"), names)), s.get("name")), []).append(key)
     found: dict[str, dict] = {}
     unmatched: list[str] = []
-    for r in sorted((r for r in rows if "bad" not in r), key=lambda r: r["year"]):   # 오래된 연도부터 → 최근 것이 덮어씀
+    for r in (r for r in rows if "year" in r and r["year"] == newest):
         keys = [by_code[r["school_code"]]] if r.get("school_code") in by_code else []
         if not keys and not r.get("school_code"):
             keys = by_name.get((_sido_key(r["sido"]), r["school"]), [])
@@ -441,6 +495,8 @@ def match_snu_med(rows: list[dict], schools: dict[str, dict]) -> tuple[dict[str,
     for r in rows:
         if "bad" in r:
             unmatched.append(f"{r['bad']} (줄 형식 오류)")
+        elif "error" in r:
+            unmatched.append(r["error"])
     return found, unmatched
 
 
@@ -491,7 +547,7 @@ def output(state: dict) -> dict:
     return {"schools": out, "academy": academy,
             "meta": {"academy_at": (state.get("academy") or {}).get("at"), "grade_year": _max_year(grades),
                      "career_year": _max_year(career), "achieve_term": ach.get("term"),
-                     "snu_year": max((v["year"] for v in snu.values()), default=None), "unmatched": unmatched},
+                     "snu_year": snu_newest_year(rows), "unmatched": unmatched},
             "pending": [paths[s] for s in sorted(paths) if s not in done],
             "updated_at": state.get("updated_at"), "errors": state.get("errors", [])}
 
@@ -571,10 +627,31 @@ def main() -> int:
         print(f"키가 없습니다: {', '.join(missing)} (환경변수 또는 config.json)", file=sys.stderr)
         return 1
     only = [x.strip() for x in os.environ.get("SCHOOL_ONLY", "").split(",") if x.strip()] or None
-    s = update(keys, load_cache(), deadline_s=float(os.environ.get("SCHOOL_DEADLINE_S", 1500)), only=only)
-    s["checked_at"] = time.time()
-    save_cache(s)
+    # 상태를 여기서 쥐고 update가 그 자리에서 고치게 한다 → 중간에 멈춰도 그때까지 받은 시군구는 저장
+    s = load_cache()
+    if not (isinstance(s, dict) and s.get("version") == VERSION):
+        s = empty_state()
+    crashed = None
+    try:
+        s = update(keys, s, deadline_s=float(os.environ.get("SCHOOL_DEADLINE_S", 1500)), only=only)
+    except Exception as e:  # noqa: BLE001 — 메시지·추적에 주소(키)가 딸려 있을 수 있어 예외 이름만 남긴다
+        crashed = type(e).__name__
+    finally:
+        if crashed:
+            s.setdefault("errors", []).append(f"받기가 중간에 멈춤 ({crashed})")
+        s["checked_at"] = time.time()
+        save_cache(s)
     print(progress(s))
+    errors = s.get("errors") or []
+    if errors:
+        print(f"오류 {len(errors)}건" + (" (처음 20건만)" if len(errors) > 20 else "") + ":")
+        for e in errors[:20]:
+            print(f"  - {e}")
+    run = s.get("last_run") or {}
+    if crashed or (errors and not run.get("sgg") and not run.get("academy")):
+        print("이번 실행은 실패입니다: " + ("중간에 멈췄습니다." if crashed else "오류만 있고 새로 받은 것이 없습니다."),
+              file=sys.stderr)
+        return 1
     return 0
 
 
