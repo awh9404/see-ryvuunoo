@@ -16,6 +16,7 @@ import kapt
 import kb
 import molit
 import permits
+import school
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -80,6 +81,15 @@ class Handler(BaseHTTPRequestHandler):
             permits.refresh_in_background(float(load_config().get("cache_hours", 6)))
             st = permits.load_cache()
             data = permits.output(st) if st else {"series": {}, "errors": ["아직 받은 인허가 자료가 없습니다 (받는 중)"]}
+            self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
+
+        if url.path == "/api/school":
+            school.refresh_in_background(float(load_config().get("cache_hours", 6)))
+            st = school.load_cache()
+            data = school.output(st) if st else {"schools": [], "academy": {}, "meta": {}, "pending": [],
+                                                 "errors": ["아직 받은 학교 자료가 없습니다 (받는 중)"]}
             self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
                        "application/json; charset=utf-8")
             return

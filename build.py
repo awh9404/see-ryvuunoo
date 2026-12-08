@@ -18,6 +18,7 @@ import dataset
 import kb
 import molit
 import permits
+import school
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "site"
@@ -70,7 +71,7 @@ def main() -> int:
     shutil.copytree(ROOT / "static", OUT)
     index = (OUT / "index.html").read_text(encoding="utf-8")
     index = index.replace('<script src="app.js" defer></script>',
-                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json";</script>\n'
+                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json"; window.STATIC_SCHOOL_URL = "school.json";</script>\n'
                           '<script src="app.js" defer></script>', 1)
     (OUT / "index.html").write_text(index, encoding="utf-8")
     (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
@@ -114,6 +115,14 @@ def main() -> int:
         print(f"세움터 인허가 진행: {permits.progress(pst)}")
     else:
         print("세움터 인허가 자료가 아직 없습니다 (permits.yml이 받는 중)")
+
+    # 학군(학교·학년별·학원): 받기는 school.yml(매주)이 맡고, 여기서는 화면용으로만 바꾼다.
+    sst = school.mirror() if os.environ.get("GITHUB_ACTIONS") else school.load_cache()
+    if sst:
+        (OUT / "school.json").write_text(json.dumps(school.output(sst), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(f"학군 진행: {school.progress(sst)}")
+    else:
+        print("학군 자료가 아직 없습니다 (school.yml이 받는 중)")
     print(f"완료: {OUT} (지표 {len(out['series'])}개, 갱신 {out['updated_at']})")
     return 0
 

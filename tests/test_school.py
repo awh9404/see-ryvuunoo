@@ -535,5 +535,54 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(run_output(school.empty_state())["meta"]["snu_year"], None)
 
 
+class MainTest(unittest.TestCase):
+    def run_main(self, env, cfg=None):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict("os.environ", env, clear=True),                 mock.patch.object(school, "load_config_keys", return_value=cfg or {}),                 mock.patch.object(school, "load_cache", return_value=None),                 mock.patch.object(school, "save_cache") as sv,                 mock.patch.object(school, "update", return_value=school.empty_state()) as up,                 redirect_stdout(out), redirect_stderr(err):
+            code = school.main()
+        return code, up, sv, out.getvalue() + err.getvalue()
+
+    def test_main_uses_env_keys(self):
+        code, up, sv, text = self.run_main({"SCHOOLINFO_API_KEY": "SECRET-SI-1", "NEIS_API_KEY": "SECRET-NE-2",
+                                            "SCHOOL_ONLY": "27260, 12330"})
+        self.assertEqual(code, 0)
+        keys = up.call_args.args[0]
+        self.assertEqual(keys, {"schoolinfo_api_key": "SECRET-SI-1", "neis_api_key": "SECRET-NE-2"})
+        self.assertEqual(up.call_args.kwargs["only"], ["27260", "12330"])
+        sv.assert_called_once()
+        self.assertNotIn("SECRET-SI-1", text)
+        self.assertNotIn("SECRET-NE-2", text)
+        self.assertIn("시군구", text)
+
+    def test_main_falls_back_to_config(self):
+        code, up, _, _ = self.run_main({}, {"schoolinfo_api_key": "a", "neis_api_key": "b"})
+        self.assertEqual(code, 0)
+        self.assertEqual(up.call_args.args[0], {"schoolinfo_api_key": "a", "neis_api_key": "b"})
+        self.assertIsNone(up.call_args.kwargs["only"])
+
+    def test_main_missing_key_fails_without_update(self):
+        code, up, sv, text = self.run_main({"NEIS_API_KEY": "SECRET-NE-2"})
+        self.assertNotEqual(code, 0)
+        up.assert_not_called()
+        sv.assert_not_called()
+        self.assertNotIn("SECRET-NE-2", text)
+        self.assertIn("SCHOOLINFO_API_KEY", text)
+
+
+class ProgressTest(unittest.TestCase):
+    def test_progress_line(self):
+        st = school.empty_state()
+        st["sgg_done"] = {"27260": 1, "12330": 1}
+        st["schools"] = {"a-02": {}, "b-03": {}, "c-04": {}}
+        st["academy"] = {"by_sgg": {"27260": {"2726010100": 5, "?": 2}}}
+        with mock.patch.object(school, "_sgg_codes", return_value=["27260", "12330", "11680"]):
+            line = school.progress(st)
+        self.assertIn("시군구 2/3", line)
+        self.assertIn("학교 3곳", line)
+        self.assertIn("학원 7곳", line)
+
+
 if __name__ == "__main__":
     unittest.main()

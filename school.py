@@ -13,6 +13,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -540,3 +541,42 @@ def refresh_in_background(hours: float = 6) -> None:
         finally:
             _running.clear()
     threading.Thread(target=run, daemon=True).start()
+
+
+def progress(state: dict) -> str:
+    """진행 상황 한 줄: 시군구 N/전체, 학교 M곳, 학원 K곳."""
+    ac = (state.get("academy") or {}).get("by_sgg") or {}
+    n_ac = sum(n for by in ac.values() for n in by.values())
+    return (f"시군구 {len(state.get('sgg_done') or {})}/{len(_sgg_codes())}, "
+            f"학교 {len(state.get('schools') or {})}곳, 학원 {n_ac}곳")
+
+
+def load_config_keys() -> dict:
+    p = ROOT / "config.json"
+    cfg = json.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
+    return {k: cfg.get(k, "") for k in ("schoolinfo_api_key", "neis_api_key")}
+
+
+def main() -> int:
+    # GitHub Actions(school.yml)가 매주, 또는 내 PC에서 (python school.py)
+    # 키: 환경변수 SCHOOLINFO_API_KEY·NEIS_API_KEY → 없으면 config.json. SCHOOL_ONLY=27260,12330 이면 그 시군구만.
+    # 키는 출력하지 않는다.
+    import os
+    cfg = load_config_keys()
+    keys = {"schoolinfo_api_key": os.environ.get("SCHOOLINFO_API_KEY") or cfg.get("schoolinfo_api_key", ""),
+            "neis_api_key": os.environ.get("NEIS_API_KEY") or cfg.get("neis_api_key", "")}
+    missing = [n for n, k in (("SCHOOLINFO_API_KEY", keys["schoolinfo_api_key"]),
+                              ("NEIS_API_KEY", keys["neis_api_key"])) if not k]
+    if missing:
+        print(f"키가 없습니다: {', '.join(missing)} (환경변수 또는 config.json)", file=sys.stderr)
+        return 1
+    only = [x.strip() for x in os.environ.get("SCHOOL_ONLY", "").split(",") if x.strip()] or None
+    s = update(keys, load_cache(), deadline_s=float(os.environ.get("SCHOOL_DEADLINE_S", 1500)), only=only)
+    s["checked_at"] = time.time()
+    save_cache(s)
+    print(progress(s))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
