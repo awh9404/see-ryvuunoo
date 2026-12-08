@@ -20,6 +20,7 @@
   <nav class="tabs" role="tablist" aria-label="보기 선택">
     <a href="#economy" role="tab" id="tab-btn-economy" aria-controls="tab-economy" aria-selected="true">경제지표</a>
     <a href="#realestate" role="tab" id="tab-btn-realestate" aria-controls="tab-realestate" aria-selected="false">부동산</a>
+    <a href="#schedule" role="tab" id="tab-btn-schedule" aria-controls="tab-schedule" aria-selected="false">공표일정</a>
   </nav>
   <div class="status">
     <span id="badge" class="badge" hidden>샘플 데이터</span>
@@ -275,6 +276,63 @@
       </div>
     </div>
     <p class="note" id="re-note"></p>
+  </section>
+</main>
+
+<main id="tab-schedule" class="sched" role="tabpanel" aria-labelledby="tab-btn-schedule" hidden>
+  <section class="panel" aria-labelledby="sched-kr-title">
+    <div class="panel-head"><h2 id="sched-kr-title">한국 경제지표</h2></div>
+    <div class="sched-scroll"><table class="sched-t">
+      <thead><tr><th>통계</th><th>발표 기관</th><th>주기</th><th>공표일</th><th>나오는 자료</th></tr></thead>
+      <tbody>
+        <tr><td>한국은행 기준금리</td><td>한국은행 금융통화위원회</td><td>연 8회</td><td>1·2·4·5·7·8·10·11월 회의 날 오전</td><td>결정 당일</td></tr>
+        <tr><td>원/달러 환율</td><td>한국은행 (서울 외환시장)</td><td>매일</td><td>영업일마다</td><td>당일</td></tr>
+        <tr><td>국고채 10년</td><td>한국은행 (채권시장)</td><td>매일</td><td>영업일마다</td><td>당일</td></tr>
+        <tr><td>외환보유액</td><td>한국은행</td><td>매월</td><td>매월 초 (3~5일쯤)</td><td>전월 말 기준</td></tr>
+        <tr><td>주담대 금리 · 전세자금대출 금리 (가산금리 계산)</td><td>한국은행 「금융기관 가중평균금리」</td><td>매월</td><td>매월 말 (25~30일쯤) 12:00</td><td>전월 자료</td></tr>
+        <tr><td>M1 · M2 통화량</td><td>한국은행 「통화 및 유동성」</td><td>매월</td><td>매월 중순 (13~16일쯤) 12:00</td><td>두 달 전 자료</td></tr>
+        <tr><td>대출행태서베이</td><td>한국은행</td><td>분기</td><td>1·4·7·10월 셋째~넷째 주</td><td>직전 분기 + 다음 분기 전망</td></tr>
+        <tr><td>KB 서울 아파트 매매가격지수 (장기 차트)</td><td>KB국민은행</td><td>매월</td><td>매월 말~다음 달 초</td><td>그 달 자료 (매월 중순 조사)</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="panel" aria-labelledby="sched-us-title">
+    <div class="panel-head"><h2 id="sched-us-title">미국 경제지표</h2></div>
+    <div class="sched-scroll"><table class="sched-t">
+      <thead><tr><th>통계</th><th>발표 기관</th><th>주기</th><th>공표일 (한국 시간)</th><th>나오는 자료</th></tr></thead>
+      <tbody>
+        <tr><td>미국 기준금리</td><td>연준 FOMC</td><td>연 8회</td><td>회의 마지막 날 다음 날 새벽 4시 (서머타임 때 3시)</td><td>결정 당일</td></tr>
+        <tr><td>미국채 10년</td><td>미국 재무부</td><td>매일</td><td>영업일마다</td><td>당일</td></tr>
+        <tr><td>미국 M1 · M2 통화량</td><td>연준 (H.6)</td><td>매월</td><td>매월 넷째 화요일 다음 날 새벽 3시 (서머타임 때 2시)</td><td>전월 자료</td></tr>
+        <tr><td>CPI · 근원 CPI</td><td>노동통계국 (BLS)</td><td>매월</td><td>매월 10~15일쯤 밤 10시 30분 (서머타임 때 9시 30분)</td><td>전월 자료</td></tr>
+        <tr><td>PCE · 근원 PCE 물가</td><td>경제분석국 (BEA)</td><td>매월</td><td>매월 말 밤 10시 30분 (서머타임 때 9시 30분)</td><td>전월 자료</td></tr>
+        <tr><td>실업률</td><td>노동통계국 (BLS) 고용보고서</td><td>매월</td><td>매월 첫째 금요일 밤 10시 30분 (서머타임 때 9시 30분)</td><td>전월 자료</td></tr>
+        <tr><td>신규 실업수당청구</td><td>미국 노동부</td><td>매주</td><td>매주 목요일 밤 10시 30분 (서머타임 때 9시 30분)</td><td>지난주 (토요일까지)</td></tr>
+        <tr><td>국제유가 (WTI · 브렌트)</td><td>뉴욕 · 런던 선물시장</td><td>매일</td><td>거래일마다</td><td>당일 (사이트에는 월평균)</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="panel" aria-labelledby="sched-re-title">
+    <div class="panel-head"><h2 id="sched-re-title">부동산</h2></div>
+    <div class="sched-scroll"><table class="sched-t">
+      <thead><tr><th>통계</th><th>발표 기관</th><th>주기</th><th>공표일</th><th>나오는 자료</th></tr></thead>
+      <tbody>
+        <tr><td>KB 월간 주택 통계 (매매 · 전세 지수, 전세가율, 매수우위, 거래활발, 전세수급, 매매 · 전세 전망, 월세)</td><td>KB국민은행</td><td>매월</td><td>매월 말~다음 달 초</td><td>그 달 자료 (매월 중순 조사)</td></tr>
+        <tr><td>아파트 실거래 (매매 · 전세 · 월세 거래량)</td><td>국토교통부</td><td>매일</td><td>신고되는 대로</td><td>계약 후 30일 안에 신고 → 최근 1~2달은 계속 늘어남</td></tr>
+        <tr><td>미분양 · 준공 후 미분양</td><td>국토교통부 「주택 통계」</td><td>매월</td><td>매월 말</td><td>전월 말 기준</td></tr>
+        <tr><td>인허가 · 착공 · 분양 (시 · 도)</td><td>국토교통부 「주택 통계」</td><td>매월</td><td>매월 말</td><td>전월 자료</td></tr>
+        <tr><td>인허가 (시 · 군 · 구, 세움터)</td><td>국토교통부 건축HUB</td><td>수시</td><td>인허가가 처리되는 대로</td><td>처리된 날 기준</td></tr>
+        <tr><td>입주물량 (실적, K-apt)</td><td>국토교통부 공동주택관리정보시스템</td><td>수시</td><td>단지가 등록되는 대로</td><td>사용승인 후 등록</td></tr>
+        <tr><td>입주물량 (앞으로 2년 예정)</td><td>한국부동산원 · 부동산R114 (공공데이터포털)</td><td>반기</td><td>6개월마다 새 파일</td><td>사이트에는 직접 바꿔 넣어야 함</td></tr>
+        <tr><td>전월세전환율</td><td>한국부동산원 「전국주택가격동향조사」</td><td>매월</td><td>매월 중순 (15일쯤)</td><td>전월 자료</td></tr>
+        <tr><td>주택구입부담지수</td><td>한국주택금융공사</td><td>분기</td><td>분기 끝나고 3달쯤 뒤</td><td>직전 분기</td></tr>
+        <tr><td>주민등록인구 (적정 공급선, 지역 순서)</td><td>행정안전부</td><td>매월</td><td>매월 초</td><td>전월 말 기준</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">공표일은 보통 그렇다는 날이고, 기관 사정에 따라 바뀔 수 있습니다. 이 사이트에는 발표 뒤 다음 자동 갱신 때 반영됩니다.
+      한국은행 정확한 날짜는 <a href="https://www.bok.or.kr/portal/stats/statsPublictSchdul/listKnd.do?menuNo=200776" target="_blank" rel="noopener">한국은행 통계공표일정</a>에서 볼 수 있습니다.</p>
   </section>
 </main>
 

@@ -239,6 +239,15 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
 .sup-years select { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--rule); border-radius: 8px; padding: 2px 4px; }
 .chart-box.sup-chart { height: 420px; }
 .sup-scroll { max-height: 440px; overflow: auto; }
+
+/* 공표일정 탭 */
+.sched-scroll { overflow-x: auto; }
+.sched-t { width: 100%; border-collapse: collapse; font-size: .86rem; line-height: 1.45; }
+.sched-t th { text-align: left; background: var(--surface-2); color: var(--ink); font-weight: 700; padding: 8px 10px; white-space: nowrap; }
+.sched-t td { padding: 8px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; word-break: keep-all; }
+.sched-t td:first-child { font-weight: 600; min-width: 13em; }
+.sched-t td:nth-child(3) { white-space: nowrap; }
+.sched .note a { color: inherit; }
 .sup-t { width: 100%; border-collapse: collapse; font-size: .74rem; font-variant-numeric: tabular-nums; }
 .sup-t th { position: sticky; top: 0; background: var(--surface-2); color: var(--ink); font-weight: 700; padding: 6px 4px; word-break: keep-all; line-height: 1.25; }
 .sup-t td { padding: 4px 4px; text-align: right; border-bottom: 1px solid var(--rule); white-space: nowrap; }

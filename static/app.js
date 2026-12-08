@@ -673,10 +673,11 @@ function seg(sel, key, attr, render, parse = (v) => v) {
   });
 }
 
-/* ── 위쪽 탭 (주소 끝 #economy / #realestate 로 기억) ─ */
+/* ── 위쪽 탭 (주소 끝 #economy / #realestate / #schedule 로 기억) ─ */
 function showTab() {
-  const name = location.hash === "#realestate" ? "realestate" : "economy";
-  for (const t of ["economy", "realestate"]) {
+  const tabs = ["economy", "realestate", "schedule"];
+  const name = tabs.find((t) => location.hash === `#${t}`) || "economy";
+  for (const t of tabs) {
     $(`#tab-${t}`).hidden = t !== name;
     $(`#tab-btn-${t}`).setAttribute("aria-selected", String(t === name));
   }

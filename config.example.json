@@ -5,5 +5,7 @@
   "datagokr_trade_key": "",
   "datagokr_rent_key": "",
   "cache_hours": 6,
-  "port": 8765
+  "port": 8765,
+  "schoolinfo_api_key": "",
+  "neis_api_key": ""
 }
