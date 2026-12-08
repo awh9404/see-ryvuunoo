@@ -324,7 +324,8 @@ def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict
     raise Transient(f"학교알리미 응답 모양 이상 ({bad})")
 
 
-def _fetch_academy(key: str, only: list[str] | None, state: dict, stop_at: float) -> None:
+def _fetch_academy(key: str, only: list[str] | None, state: dict, stop_at: float) -> bool:
+    """교육청마다 학원을 받아 학원 수를 고친다. 모든 교육청을 다 받았으면 True (하나라도 실패·시간 끝이면 False)."""
     offices = sorted({o for p in ({s[:2] for s in only} if only else OFFICES) for o in OFFICES.get(p, [])})
     rows, failed = [], False
     for atpt in offices:
@@ -336,19 +337,19 @@ def _fetch_academy(key: str, only: list[str] | None, state: dict, stop_at: float
             rows += neis_call(key, atpt, stop_at)
         except OutOfTime:   # 쪽 받는 도중에 시간 끝 → 옛 학원 수를 그대로 둔다
             state["errors"].append("학원: 시간이 모자라 다음에")
-            return
+            return False
         except Transient as e:
             failed = True
             state["errors"].append(f"학원 {atpt}: {e}")
     if not rows and failed:
-        return
+        return False
     ac = state["academy"] if isinstance(state.get("academy"), dict) else {}
     by_sgg = dict(ac.get("by_sgg") or {})
     by_sgg.update(academy_counts(rows, load_dong_index()))
     state["academy"] = {"at": ac.get("at", 0), "by_sgg": by_sgg}
-    state.setdefault("last_run", {})["academy"] = True
     if not failed and not only:
         state["academy"]["at"] = time.time()
+    return not failed
 
 
 def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[str] | None = None) -> dict:
@@ -359,11 +360,12 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
     only: 시군구 코드 목록이면 그 시군구만, 학원도 그 시·도 교육청만 (확인용).
     진로(career)는 data/career.csv를 매번 읽는다(받지 않음). 시군구는 학교·학년별을 다 받았을 때만 sgg_done에 넣는다.
     받은 state를 그 자리에서 고친다 (버전이 맞을 때) — 중간에 멈춰도 그때까지 받은 시군구는 남는다.
-    last_run: 이번 실행에서 새로 받은 {"sgg": 시군구 수, "academy": 학원 수를 새로 넣었는지} (main이 실패 판정에 씀).
+    last_run: 이번 실행 기록 (main이 실패 판정에 씀) — sgg_tried·sgg_ok: 받으려 한·다 받은 시군구 수,
+              academy_tried·academy_ok: 학원을 받으려 했는지·교육청을 하나도 빠짐없이 다 받았는지.
     """
     state = state if state and state.get("version") == VERSION else empty_state()
     state["errors"] = []
-    state["last_run"] = {"sgg": 0, "academy": False}
+    run = state["last_run"] = {"sgg_tried": 0, "sgg_ok": 0, "academy_tried": False, "academy_ok": False}
     stop_at = time.time() + deadline_s
     try:
         state["career"] = load_career()
@@ -374,7 +376,8 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
     if not neis_key:
         state["errors"].append("나이스 키 없음")
     elif only or time.time() - ac.get("at", 0) > ACADEMY_DAYS * 86400:
-        _fetch_academy(neis_key, only, state, stop_at)
+        run["academy_tried"] = True
+        run["academy_ok"] = _fetch_academy(neis_key, only, state, stop_at)
     if not si_key:
         state["errors"].append("학교알리미 키 없음")
     else:
@@ -385,6 +388,7 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
             if time.time() > stop_at:
                 state["errors"].append("학교: 시간이 모자라 남은 시군구는 다음에")
                 break
+            run["sgg_tried"] += 1
             try:
                 schools, grades = _fetch_sgg(si_key, sgg5, stop_at)
             except OutOfTime:   # 이 시군구는 없던 일 (옛 자료 그대로, sgg_done 안 올림)
@@ -402,7 +406,7 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
             state["schools"].update(schools)
             state["grades"].update(grades)
             state["sgg_done"][sgg5] = int(time.time())
-            state["last_run"]["sgg"] += 1
+            run["sgg_ok"] += 1
     state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     return state
 
@@ -647,10 +651,19 @@ def main() -> int:
         print(f"오류 {len(errors)}건" + (" (처음 20건만)" if len(errors) > 20 else "") + ":")
         for e in errors[:20]:
             print(f"  - {e}")
+    # 실패(1) = 중간에 멈춤, 또는 오류가 있고 (학교 시군구를 받으려 했는데 하나도 못 받음 / 학원을 다 받지 못함)
+    # → 한쪽 자료만 막혀도 GitHub가 메일로 알린다. 받을 차례가 없어 아무것도 안 한 실행은 0.
     run = s.get("last_run") or {}
-    if crashed or (errors and not run.get("sgg") and not run.get("academy")):
-        print("이번 실행은 실패입니다: " + ("중간에 멈췄습니다." if crashed else "오류만 있고 새로 받은 것이 없습니다."),
-              file=sys.stderr)
+    why = []
+    if crashed:
+        why.append("중간에 멈췄습니다")
+    elif errors:
+        if run.get("sgg_tried") and not run.get("sgg_ok"):
+            why.append("학교알리미에서 시군구를 하나도 받지 못했습니다")
+        if run.get("academy_tried") and not run.get("academy_ok"):
+            why.append("나이스 학원을 다 받지 못했습니다")
+    if why:
+        print("이번 실행은 실패입니다: " + ", ".join(why) + ".", file=sys.stderr)
         return 1
     return 0
 

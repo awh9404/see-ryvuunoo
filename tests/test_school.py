@@ -296,7 +296,7 @@ class StateTest(unittest.TestCase):
         self.assertEqual(st["sgg_done"]["11680"], 5)
         self.assertEqual(len(st["errors"]), 1)
         self.assertIn("11680", st["errors"][0])
-        self.assertEqual(st["last_run"]["sgg"], 0)
+        self.assertEqual((st["last_run"]["sgg_tried"], st["last_run"]["sgg_ok"]), (1, 0))
 
     def test_malformed_school_reply_is_error_and_others_continue(self):
         def fake(url):
@@ -313,7 +313,7 @@ class StateTest(unittest.TestCase):
         self.assertEqual(list(st["schools"]), ["T1-02"])
         self.assertEqual(list(st["sgg_done"]), ["27260"])
         self.assertEqual(st["errors"], ["11680: 학교알리미 응답 모양 이상 (AttributeError)"])
-        self.assertEqual(st["last_run"], {"sgg": 1, "academy": True})
+        self.assertEqual(st["last_run"], {"sgg_tried": 2, "sgg_ok": 1, "academy_tried": True, "academy_ok": True})
 
     def test_malformed_neis_reply_is_error_and_schools_continue(self):
         broken = {"acaInsTiInfo": [{"head": [{"list_total_count": "많음"}]}]}   # 숫자가 아님
@@ -673,20 +673,41 @@ class OutputTest(unittest.TestCase):
 class MainTest(unittest.TestCase):
     ENV = {"SCHOOLINFO_API_KEY": "SECRET-SI-1", "NEIS_API_KEY": "SECRET-NE-2"}
 
-    def run_main(self, env, cfg=None, update=None, cache=None):
+    def run_main(self, env, cfg=None, update=None, cache=None, fake=None):
+        """fake를 주면 update는 진짜로 돌고 _open만 가짜 (시군구는 11680·27260 두 곳, 학원은 17개 교육청)."""
         import io
-        from contextlib import redirect_stderr, redirect_stdout
+        from contextlib import ExitStack, redirect_stderr, redirect_stdout
         out, err = io.StringIO(), io.StringIO()
-        up_kw = {"side_effect": update} if update else {"return_value": school.empty_state()}
-        with mock.patch.dict("os.environ", env, clear=True), \
-             mock.patch.object(school, "load_config_keys", return_value=cfg or {}), \
-             mock.patch.object(school, "load_cache", return_value=cache), \
-             mock.patch.object(school, "save_cache") as sv, \
-             mock.patch.object(school, "_sgg_codes", return_value=["11680", "27260"]), \
-             mock.patch.object(school, "update", **up_kw) as up, \
-             redirect_stdout(out), redirect_stderr(err):
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.dict("os.environ", env, clear=True))
+            stack.enter_context(mock.patch.object(school, "load_config_keys", return_value=cfg or {}))
+            stack.enter_context(mock.patch.object(school, "load_cache", return_value=cache))
+            sv = stack.enter_context(mock.patch.object(school, "save_cache"))
+            stack.enter_context(mock.patch.object(school, "_sgg_codes", return_value=["11680", "27260"]))
+            if fake:
+                stack.enter_context(mock.patch.object(school, "_open", fake))
+                up = None
+            else:
+                up_kw = {"side_effect": update} if update else {"return_value": school.empty_state()}
+                up = stack.enter_context(mock.patch.object(school, "update", **up_kw))
+            stack.enter_context(redirect_stdout(out))
+            stack.enter_context(redirect_stderr(err))
             code = school.main()
         return code, up, sv, out.getvalue() + err.getvalue()
+
+    @staticmethod
+    def per_sgg(bad_sgg):
+        """학교알리미: bad_sgg만 HTTP 403, 나머지 시군구는 학교 1곳. 나이스: 모두 학원 없음."""
+        def fake(url):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+            if "schoolinfo" not in url:
+                return json.dumps(NEIS_NONE).encode()
+            if q["sggCode"] == bad_sgg:
+                raise school.Transient("HTTP 403")
+            if q["apiType"] == "0" and q["schulKndCode"] == "02":
+                return json.dumps(si_ok([dict(SCHOOL_GN, SCHUL_CODE="T" + q["sggCode"])])).encode()
+            return json.dumps(NO_DATA).encode()
+        return fake
 
     def test_main_saves_partial_state_when_update_crashes(self):
         def crash(keys, state, **kw):     # 시군구 하나를 받은 뒤 예상 못 한 예외 (메시지에 키·주소)
@@ -704,10 +725,10 @@ class MainTest(unittest.TestCase):
         self.assertNotIn("SECRET", text)
         self.assertNotIn("SECRET", json.dumps(saved))
 
-    def test_main_fails_when_nothing_received_and_errors(self):
+    def test_main_prints_first_20_errors(self):
         def all_fail(keys, state, **kw):
             state["errors"] = [f"{s}: HTTP 403" for s in range(25)]
-            state["last_run"] = {"sgg": 0, "academy": False}
+            state["last_run"] = {"sgg_tried": 25, "sgg_ok": 0, "academy_tried": False, "academy_ok": False}
             return state
         code, _, sv, text = self.run_main(self.ENV, update=all_fail)
         self.assertEqual(code, 1)
@@ -716,22 +737,40 @@ class MainTest(unittest.TestCase):
         self.assertIn("19: HTTP 403", text)
         self.assertNotIn("20: HTTP 403", text)     # 처음 20건만
 
-    def test_main_ok_when_some_progress_with_errors(self):
-        def some(keys, state, **kw):
-            state["errors"] = ["11680: HTTP 500"]
-            state["last_run"] = {"sgg": 0, "academy": True}
-            return state
-        code, _, _, text = self.run_main(self.ENV, update=some)
+    def test_main_fails_when_schoolinfo_all_fail_even_if_academies_ok(self):   # R22: 한쪽만 막혀도 알림
+        code, _, sv, text = self.run_main(self.ENV, fake=Fake(si={("0", "02"): school.Transient("HTTP 403")}))
+        self.assertEqual(code, 1)
+        saved = sv.call_args.args[0]
+        self.assertEqual(saved["sgg_done"], {})
+        self.assertTrue(saved["last_run"]["academy_ok"])
+        self.assertIn("11680: HTTP 403", text)
+        self.assertIn("학교알리미에서 시군구를 하나도 받지 못했습니다", text)
+        self.assertNotIn("SECRET", text)
+
+    def test_main_fails_when_academies_fail_even_if_schools_ok(self):
+        code, _, sv, text = self.run_main(self.ENV, fake=Fake(neis={("B10", "1"): school.Transient("HTTP 500")}))
+        self.assertEqual(code, 1)
+        saved = sv.call_args.args[0]
+        self.assertEqual(sorted(saved["sgg_done"]), ["11680", "27260"])
+        self.assertIn("학원 B10: HTTP 500", text)
+        self.assertIn("나이스 학원을 다 받지 못했습니다", text)
+        self.assertNotIn("학교알리미에서", text)
+
+    def test_main_ok_when_some_sgg_fail(self):
+        code, _, sv, text = self.run_main(self.ENV, fake=self.per_sgg("11680"))
         self.assertEqual(code, 0)
-        self.assertIn("11680: HTTP 500", text)
+        self.assertEqual(list(sv.call_args.args[0]["sgg_done"]), ["27260"])
+        self.assertIn("오류 1건", text)
+        self.assertIn("11680: HTTP 403", text)
+        self.assertNotIn("실패", text)
 
     def test_main_ok_when_nothing_due(self):
-        def nothing(keys, state, **kw):
-            state["errors"] = []
-            state["last_run"] = {"sgg": 0, "academy": False}
-            return state
-        code, _, _, text = self.run_main(self.ENV, update=nothing)
+        now = int(time.time())
+        fresh = dict(school.empty_state(), sgg_done={"11680": now, "27260": now}, academy={"at": now, "by_sgg": {}})
+        fake = Fake()
+        code, _, _, text = self.run_main(self.ENV, fake=fake, cache=fresh)
         self.assertEqual(code, 0)
+        self.assertEqual(fake.urls, [])
         self.assertNotIn("오류", text)
 
     def test_main_uses_env_keys(self):
