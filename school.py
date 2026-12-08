@@ -25,6 +25,7 @@ import molit
 ROOT = Path(__file__).resolve().parent
 NAMES = ROOT / "data" / "bjdong_names.csv"
 CACHE = ROOT / "cache" / "school.json"
+CAREER = ROOT / "data" / "career.csv"
 SI_URL = "https://www.schoolinfo.go.kr/openApi.do"
 NEIS_URL = "https://open.neis.go.kr/hub/acaInsTiInfo"
 STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/school-data/school_state.json"
@@ -221,6 +222,27 @@ def neis_call(key: str, atpt: str, stop_at: float = float("inf")) -> list[dict]:
         page += 1
 
 
+# ── 졸업생 진로 (학교알리미 공개용데이터 엑셀 → tools/make_career.py → data/career.csv) ──
+def _opt_int(v: str):
+    v = v.strip()
+    return int(v) if v else None
+
+
+def load_career(path: Path | None = None) -> dict[str, dict]:
+    """{학교코드: {"y", "grad", "sci", "flang", "auto"}}. 고등학교는 sci·flang·auto가 None. 졸업자 0명도 그대로.
+    중·고 병설로 코드가 겹치면 중학교 줄이 이긴다."""
+    out = {}
+    for line in (path or CAREER).read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#") or line.startswith("code,"):
+            continue
+        code, y, _knd, grad, sci, flang, auto = line.split(",")
+        if code in out and out[code]["sci"] is not None:   # 중·고 병설은 학교코드가 같다 → 중학교 쪽(특목 수가 있는 쪽)을 둔다
+            continue
+        out[code] = {"y": int(y), "grad": int(grad), "sci": _opt_int(sci), "flang": _opt_int(flang),
+                     "auto": _opt_int(auto)}
+    return out
+
+
 # ── 상태 ─────────────────────────────────────────────────────────────
 def empty_state() -> dict:
     return {"version": VERSION, "schools": {}, "grades": {}, "career": {}, "academy": {}, "achieve": {},
@@ -303,11 +325,15 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
     keys: config.json과 같은 이름 {"schoolinfo_api_key", "neis_api_key"} (호출하는 쪽이 환경변수 SCHOOLINFO_API_KEY·
           NEIS_API_KEY를 먼저 보고 없으면 config.json). 키는 출력·로그·오류 메시지에 절대 넣지 않는다.
     only: 시군구 코드 목록이면 그 시군구만, 학원도 그 시·도 교육청만 (확인용).
-    진로(career)는 아직 안 받는다. 시군구는 학교·학년별을 다 받았을 때만 sgg_done에 넣는다.
+    진로(career)는 data/career.csv를 매번 읽는다(받지 않음). 시군구는 학교·학년별을 다 받았을 때만 sgg_done에 넣는다.
     """
     state = state if state and state.get("version") == VERSION else empty_state()
     state["errors"] = []
     stop_at = time.time() + deadline_s
+    try:
+        state["career"] = load_career()
+    except (OSError, ValueError):
+        state["errors"].append("진로 파일 없음")
     si_key, neis_key = keys.get("schoolinfo_api_key", ""), keys.get("neis_api_key", "")
     ac = state.get("academy") or {}
     if not neis_key:

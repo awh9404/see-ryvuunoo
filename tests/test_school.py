@@ -1,5 +1,6 @@
 import json
 import sys
+import tempfile
 import time
 import unittest
 import urllib.parse
@@ -220,7 +221,7 @@ class StateTest(unittest.TestCase):
         self.assertEqual(st["schools"]["S010000737"]["knd"], "초")
         self.assertEqual(st["schools"]["S010000737"]["sgg"], "11680")
         self.assertIn("11680", st["sgg_done"])
-        self.assertEqual(st["career"], {})
+        self.assertIsInstance(st["career"], dict)    # 진로는 data/career.csv에서 (CareerTest)
 
     def test_no_data_is_empty_not_error(self):
         st, _ = run_update(si={})
@@ -307,6 +308,54 @@ class StateTest(unittest.TestCase):
             self.assertIsNone(school.load_cache())
             school.save_cache({"version": 1, "x": "한"})
             self.assertEqual(school.load_cache()["x"], "한")
+
+
+CAREER_CSV = ("# 주석 줄\n"
+              "code,year,knd,grad,sci,flang,auto\n"
+              "S010000698,2026,03,293,0,8,19\n"
+              "S000003540,2026,04,143,,,\n"
+              "S000000001,2026,03,0,0,0,0\n")
+
+
+class CareerTest(unittest.TestCase):
+    def _file(self, d, text=CAREER_CSV):
+        p = Path(d) / "career.csv"
+        p.write_text(text, encoding="utf-8", newline="\n")
+        return p
+
+    def test_career_from_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = school.load_career(self._file(d))
+        self.assertEqual(c["S010000698"], {"y": 2026, "grad": 293, "sci": 0, "flang": 8, "auto": 19})
+        self.assertEqual(c["S000003540"], {"y": 2026, "grad": 143, "sci": None, "flang": None, "auto": None})
+
+    def test_zero_graduates_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = school.load_career(self._file(d))
+        self.assertEqual(c["S000000001"]["grad"], 0)
+
+    def test_shared_code_middle_wins(self):          # 중·고 병설: 학교코드가 같으면 특목 수가 있는 중학교 줄
+        text = CAREER_CSV + "S010000698,2026,04,100,,,\n"
+        with tempfile.TemporaryDirectory() as d:
+            c = school.load_career(self._file(d, text))
+        self.assertEqual(c["S010000698"]["flang"], 8)
+
+    def test_update_fills_career(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self._file(d)
+            with mock.patch.object(school, "CAREER", p):
+                st, _ = run_update()
+        self.assertEqual(st["career"]["S010000698"]["flang"], 8)
+        self.assertNotIn("진로 파일 없음", st["errors"])
+
+    def test_update_missing_file_keeps_career(self):
+        old = {"S1": {"y": 2025, "grad": 1, "sci": 0, "flang": 0, "auto": 0}}
+        st0 = school.empty_state()
+        st0["career"] = old
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(school, "CAREER", Path(d) / "none.csv"):
+            st, _ = run_update(state=st0)
+        self.assertEqual(st["career"], old)
+        self.assertEqual(st["errors"].count("진로 파일 없음"), 1)
 
 
 if __name__ == "__main__":
