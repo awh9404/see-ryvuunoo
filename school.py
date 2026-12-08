@@ -55,11 +55,16 @@ def dong_of_academy(rdnma: str, rdnda: str) -> str | None:
     return None
 
 
-def _sgg_lookup(codes: dict[str, str]) -> dict[str, str]:
-    return {name: code for code, name in codes.items()}
+def _sgg_lookup(codes: dict[str, str]) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """(전체 이름 → 코드, 시·도를 뺀 이름 → 코드들)"""
+    tails: dict[str, list[str]] = {}
+    for code, name in codes.items():
+        tails.setdefault(name.split(" ", 1)[-1], []).append(code)
+    return {name: code for code, name in codes.items()}, tails
 
 
-def _sgg_of(rdnma: str, by_name: dict[str, str]) -> str | None:
+def _sgg_of(rdnma: str, lookup) -> str | None:
+    by_name, tails = lookup
     t = (rdnma or "").split()
     if not t:
         return None
@@ -68,6 +73,10 @@ def _sgg_of(rdnma: str, by_name: dict[str, str]) -> str | None:
         code = by_name.get(" ".join(t[:n]))
         if code:
             return code
+    for n in (2, 1):   # 시·도가 달라진 곳(경북 군위군 → 대구): 시군구 이름이 전국에서 하나뿐일 때만
+        found = tails.get(" ".join(t[1:1 + n]), [])
+        if len(found) == 1:
+            return found[0]
     return None
 
 

@@ -42,6 +42,13 @@ class DongTest(unittest.TestCase):
         out = school.academy_counts(rows, idx)
         self.assertEqual(out, {"51110": {"5111010100": 1}, "41111": {"4111110100": 1}})
 
+    def test_sgg_name_only_fallback(self):
+        r = "입시.검정 및 보습"
+        idx = ({("27720", "군위읍"): "2772025000"}, {})
+        rows = [aca("학원", "개원", r, "(군위읍)", "경상북도 군위군 군위읍 중앙로 1"),
+                aca("학원", "개원", r, "(중앙동)", "없는도 중구 중앙로 1")]   # 중구는 여럿 → 건너뜀
+        self.assertEqual(school.academy_counts(rows, idx), {"27720": {"2772025000": 1}})
+
 
 if __name__ == "__main__":
     unittest.main()
