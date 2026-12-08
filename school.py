@@ -1,18 +1,43 @@
-"""학군: 법정동 이름표와 학원 주소 → 법정동 묶기.
+"""학군: 법정동 이름표, 학원 주소 → 법정동 묶기, 학교알리미·나이스 받기와 상태 쌓기.
 
 - 동 = 법정동. 읍·면은 읍·면까지 (리 코드는 끝 2자리를 00으로 올림)
 - 국영수 학원 = 학원(교습소 제외) + 개원 + 분야 '입시.검정 및 보습'
+- 학교알리미 openApi.do (2026-12-08 확인): 2026년에 받은 키는 시·도 통째로 못 부른다 → sggCode(시군구 5자리) 필수.
+  sidoCode = 시군구 앞 2자리 (광주·전남 합친 12도 그대로 통함), ADRCD_CD 앞 5자리 = 시군구 (어긋남 없음).
+  apiType 0 = 학교 기본(종류 02 초·03 중·04 고), 09 = 학년별 학생·학급 수. 폐교(CLOSE_YN=Y)는 09에 없어서 뺀다.
+  pbanYr는 올해 → 아직 공시 전이면("공시되지 않은 항목") 작년.
+- 나이스 acaInsTiInfo: 시·도교육청 17곳(광주 F10, 전남 Q10은 통합 뒤에도 따로) 코드로, 1000건씩.
 """
 from __future__ import annotations
 
+import json
 import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime
 from pathlib import Path
 
 import molit
 
 ROOT = Path(__file__).resolve().parent
 NAMES = ROOT / "data" / "bjdong_names.csv"
+CACHE = ROOT / "cache" / "school.json"
+SI_URL = "https://www.schoolinfo.go.kr/openApi.do"
+NEIS_URL = "https://open.neis.go.kr/hub/acaInsTiInfo"
+STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/school-data/school_state.json"
+VERSION = 1
 UNKNOWN = "?"
+REFRESH_DAYS = 30       # 시군구마다 이만큼 지나면 학교·학년을 다시 받는다
+ACADEMY_DAYS = 7        # 학원은 이만큼 지나면 17곳 전부 다시
+KINDS = {"02": "초", "03": "중", "04": "고"}
+# 시군구 앞 2자리 → 시·도교육청 (광주·전남은 합친 12가 두 교육청에 걸침)
+OFFICES = {"11": ["B10"], "26": ["C10"], "27": ["D10"], "28": ["E10"], "12": ["F10", "Q10"], "30": ["G10"],
+           "31": ["H10"], "36": ["I10"], "41": ["J10"], "51": ["K10"], "43": ["M10"], "44": ["N10"],
+           "52": ["P10"], "46": ["Q10"], "47": ["R10"], "48": ["S10"], "50": ["T10"], "29": ["F10"]}
+_lock = threading.Lock()
 # 학원 주소에 옛 이름으로 남아 있는 시·도 → molit.load_codes()의 현재 이름
 SIDO_ALIAS = {
     "강원도": "강원특별자치도",
@@ -106,3 +131,239 @@ def academy_counts(rows: list[dict], index) -> dict[str, dict[str, int]]:
         out.setdefault(sgg, {})
         out[sgg][code] = out[sgg].get(code, 0) + 1
     return out
+
+
+# ── 받기 ─────────────────────────────────────────────────────────────
+class Transient(Exception):
+    """빈 응답 등 일시 오류 → 그 시군구(교육청)만 다음에 다시. 메시지에 키·주소를 넣지 않는다."""
+
+
+class NotPublished(Transient):
+    """그 연도에는 아직 공시 전."""
+
+
+def _open(url: str) -> bytes:
+    for i in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code not in (500, 502, 503, 504):
+                raise Transient(f"HTTP {e.code}") from None
+        except OSError as e:
+            if i == 2:
+                raise Transient(f"응답 없음 ({type(e).__name__})") from None
+        time.sleep(3 * (i + 1))
+    raise Transient("응답 없음")
+
+
+def _json(raw: bytes) -> dict:
+    try:
+        d = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        raise Transient("JSON 아님") from None
+    if not isinstance(d, dict):
+        raise Transient("JSON 아님")
+    return d
+
+
+def si_call(key: str, api_type: str, sgg5: str, knd: str, year: int | None = None) -> list[dict]:
+    """학교알리미 한 시군구·한 종류. year를 안 주면 올해, 아직 공시 전이면 작년. 데이터 없음은 []."""
+    if year is None:
+        try:
+            return si_call(key, api_type, sgg5, knd, date.today().year)
+        except NotPublished:
+            return si_call(key, api_type, sgg5, knd, date.today().year - 1)
+    y = year
+    q = urllib.parse.urlencode({"apiKey": key, "apiType": api_type, "pbanYr": y, "sidoCode": sgg5[:2],
+                                "sggCode": sgg5, "schulKndCode": knd})
+    d = _json(_open(SI_URL + "?" + q))
+    if d.get("resultCode") == "success":
+        return d.get("list") or []
+    msg = str(d.get("resultMsg", ""))
+    if "데이터가 존재하지 않습니다" in msg:
+        return []
+    if "공시되지 않은" in msg:
+        raise NotPublished(f"학교알리미: {y}년은 공시 전")
+    raise Transient(f"학교알리미: {msg[:60]}")
+
+
+def neis_call(key: str, atpt: str) -> list[dict]:
+    """한 시·도교육청의 학원·교습소 전부 (1000건씩)."""
+    out, page = [], 1
+    while True:
+        q = urllib.parse.urlencode({"KEY": key, "Type": "json", "pIndex": page, "pSize": 1000,
+                                    "ATPT_OFCDC_SC_CODE": atpt})
+        d = _json(_open(NEIS_URL + "?" + q))
+        if "acaInsTiInfo" not in d:
+            code = str((d.get("RESULT") or {}).get("CODE", "?"))
+            if code == "INFO-200":
+                return out
+            raise Transient(f"나이스 {atpt}: {code}")
+        parts = d["acaInsTiInfo"]
+        total = int(parts[0]["head"][0]["list_total_count"])
+        rows = parts[1].get("row", []) if len(parts) > 1 else []
+        if not rows and len(out) < total:
+            raise Transient(f"나이스 {atpt}: 빈 쪽 {page}")
+        out += [{k: r.get(k) for k in ("ACA_INSTI_SC_NM", "REG_STTUS_NM", "REALM_SC_NM", "FA_RDNMA", "FA_RDNDA")}
+                for r in rows]
+        if len(out) >= total:
+            return out
+        page += 1
+
+
+# ── 상태 ─────────────────────────────────────────────────────────────
+def empty_state() -> dict:
+    return {"version": VERSION, "schools": {}, "grades": {}, "career": {}, "academy": {}, "achieve": {},
+            "sgg_done": {}, "errors": [], "updated_at": None}
+
+
+def _sgg_codes() -> list[str]:
+    return sorted(molit.load_codes())
+
+
+def _num(v):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _fetch_sgg(key: str, sgg5: str) -> tuple[dict, dict]:
+    """한 시군구의 (학교, 학년별 — 연도 y 포함). 하나라도 실패하면 Transient — 일부만 저장하지 않게."""
+    schools, grades = {}, {}
+    for knd, label in KINDS.items():
+        for r in si_call(key, "0", sgg5, knd):
+            if r.get("CLOSE_YN") == "Y" or not r.get("SCHUL_CODE"):
+                continue
+            adr = str(r.get("ADRCD_CD") or "")
+            schools[r["SCHUL_CODE"]] = {
+                "name": r.get("SCHUL_NM"), "knd": label, "sgg": sgg5,
+                "dong": dong_code(adr) if len(adr) == 10 else None,
+                "fond": r.get("FOND_SC_CODE"), "coedu": r.get("COEDU_SC_CODE"),
+                "lat": r.get("LTTUD"), "lng": r.get("LGTUD")}
+    y = date.today().year
+    try:
+        rows = si_call(key, "09", sgg5, "02", y)
+    except NotPublished:
+        y -= 1
+        rows = si_call(key, "09", sgg5, "02", y)
+    for r in rows:
+        if r.get("SCHUL_CODE") in schools:
+            per = r.get("COL_SUM")
+            grades[r["SCHUL_CODE"]] = {"y": y, "s": [_num(r.get(f"COL_S{i}")) for i in range(1, 7)],
+                                       "per_class": per if isinstance(per, (int, float)) else None}
+    return schools, grades
+
+
+def _fetch_academy(key: str, only: list[str] | None, state: dict, stop_at: float) -> None:
+    offices = sorted({o for p in ({s[:2] for s in only} if only else OFFICES) for o in OFFICES.get(p, [])})
+    rows, failed = [], False
+    for atpt in offices:
+        if time.time() > stop_at:
+            failed = True
+            state["errors"].append("학원: 시간이 모자라 일부 교육청은 다음에")
+            break
+        try:
+            rows += neis_call(key, atpt)
+        except Transient as e:
+            failed = True
+            state["errors"].append(f"학원 {atpt}: {e}")
+    if not rows and failed:
+        return
+    ac = state["academy"] if isinstance(state.get("academy"), dict) else {}
+    by_sgg = dict(ac.get("by_sgg") or {})
+    by_sgg.update(academy_counts(rows, load_dong_index()))
+    state["academy"] = {"at": ac.get("at", 0), "by_sgg": by_sgg}
+    if not failed and not only:
+        state["academy"]["at"] = time.time()
+
+
+def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[str] | None = None) -> dict:
+    """학교·학년별은 30일 넘은 시군구(처음이면 전부)를 오래된 순서로, 학원은 7일마다 17곳 전부 받는다.
+
+    keys: config.json과 같은 이름 {"schoolinfo_api_key", "neis_api_key"} (호출하는 쪽이 환경변수 SCHOOLINFO_API_KEY·
+          NEIS_API_KEY를 먼저 보고 없으면 config.json). 키는 출력·로그·오류 메시지에 절대 넣지 않는다.
+    only: 시군구 코드 목록이면 그 시군구만, 학원도 그 시·도 교육청만 (확인용).
+    진로(career)는 아직 안 받는다. 시군구는 학교·학년별을 다 받았을 때만 sgg_done에 넣는다.
+    """
+    state = state if state and state.get("version") == VERSION else empty_state()
+    state["errors"] = []
+    stop_at = time.time() + deadline_s
+    si_key, neis_key = keys.get("schoolinfo_api_key", ""), keys.get("neis_api_key", "")
+    ac = state.get("academy") or {}
+    if not neis_key:
+        state["errors"].append("나이스 키 없음")
+    elif only or time.time() - ac.get("at", 0) > ACADEMY_DAYS * 86400:
+        _fetch_academy(neis_key, only, state, stop_at)
+    if not si_key:
+        state["errors"].append("학교알리미 키 없음")
+    else:
+        now = time.time()
+        due = sorted((state["sgg_done"].get(s, 0), s) for s in _sgg_codes() if not only or s in only)
+        for at, sgg5 in due:
+            if now - at <= REFRESH_DAYS * 86400:
+                continue
+            if time.time() > stop_at:
+                state["errors"].append("학교: 시간이 모자라 남은 시군구는 다음에")
+                break
+            try:
+                schools, grades = _fetch_sgg(si_key, sgg5)
+            except Transient as e:
+                state["errors"].append(f"{sgg5}: {e}")
+                continue
+            for c in [c for c, v in state["schools"].items() if v.get("sgg") == sgg5]:
+                state["schools"].pop(c)
+                state["grades"].pop(c, None)
+            state["schools"].update(schools)
+            state["grades"].update(grades)
+            state["sgg_done"][sgg5] = int(time.time())
+    state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    return state
+
+
+# ── 내 PC 서버용 (캐시 + GitHub에서 복사) ───────────────────────────────
+def load_cache() -> dict | None:
+    try:
+        return json.loads(CACHE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def save_cache(state: dict) -> None:
+    CACHE.parent.mkdir(exist_ok=True)
+    tmp = CACHE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(CACHE)
+
+
+def mirror() -> dict | None:
+    """GitHub(school-data 브랜치)에 쌓인 상태를 받아 온다. 실패하면 None."""
+    try:
+        with urllib.request.urlopen(STATE_URL, timeout=60) as r:
+            st = json.loads(r.read().decode("utf-8"))
+        return st if st.get("version") == VERSION else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_running = threading.Event()
+
+
+def refresh_in_background(hours: float = 6) -> None:
+    """오래됐으면 뒤에서 GitHub에 쌓인 자료를 복사해 온다. 내 PC는 API를 직접 부르지 않는다."""
+    st = load_cache()
+    if (st and st.get("checked_at") and time.time() - st["checked_at"] < hours * 3600) or _running.is_set():
+        return
+    _running.set()
+
+    def run():
+        try:
+            with _lock:
+                s = mirror()
+                if s:
+                    s["checked_at"] = time.time()
+                    save_cache(s)
+        finally:
+            _running.clear()
+    threading.Thread(target=run, daemon=True).start()

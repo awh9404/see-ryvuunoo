@@ -1,5 +1,9 @@
+import json
 import sys
+import time
 import unittest
+import urllib.parse
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -58,6 +62,179 @@ class DongTest(unittest.TestCase):
         rows = [aca("학원", "개원", r, "(군위읍)", "경상북도 군위군 군위읍 중앙로 1"),
                 aca("학원", "개원", r, "(중앙동)", "없는도 중구 중앙로 1")]   # 중구는 여럿 → 건너뜀
         self.assertEqual(school.academy_counts(rows, idx), {"27720": {"2772025000": 1}})
+
+
+# 2026-12-08에 받은 강남 서울개원초 응답 모양 (필요한 칸만)
+SCHOOL_GN = {"SCHUL_CODE": "S010000737", "SCHUL_NM": "서울개원초등학교", "ADRCD_CD": "1168010300",
+             "SCHUL_RDNMA": "서울특별시 강남구 개포로 1", "SCHUL_RDNDA": "(개포동)", "FOND_SC_CODE": "공립",
+             "COEDU_SC_CODE": "남여공학", "LTTUD": 37.47, "LGTUD": 127.05, "CLOSE_YN": "N"}
+GRADE_GN = {"SCHUL_CODE": "S010000737", "COL_S1": 120, "COL_S2": 140, "COL_S3": 188, "COL_S4": 154,
+            "COL_S5": 170, "COL_S6": 150, "COL_SUM": 21.4}
+NO_DATA = {"resultCode": "fail", "resultMsg": "해당 시도 및 시군구에 데이터가 존재하지 않습니다."}
+KEYS = {"schoolinfo_api_key": "SI-SECRET", "neis_api_key": "NEIS-SECRET"}
+
+
+def si_ok(rows):
+    return {"resultCode": "success", "resultMsg": "성공", "list": rows}
+
+
+def neis_page(rows, total=None):
+    return {"acaInsTiInfo": [{"head": [{"list_total_count": total or len(rows)}, {"RESULT": {"CODE": "INFO-000"}}]},
+                             {"row": rows}]}
+
+
+NEIS_NONE = {"RESULT": {"CODE": "INFO-200", "MESSAGE": "해당하는 데이터가 없습니다."}}
+
+
+class Fake:
+    """_open 대신: URL을 모아 두고, 학교알리미는 (apiType, 종류), 나이스는 교육청 코드로 응답을 고른다."""
+
+    def __init__(self, si=None, neis=None):
+        self.si, self.neis, self.urls = si or {}, neis or {}, []
+
+    def __call__(self, url):
+        self.urls.append(url)
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+        if "schoolinfo" in url:
+            r = self.si.get((q["apiType"], q["schulKndCode"]), NO_DATA)
+        else:
+            r = self.neis.get((q["ATPT_OFCDC_SC_CODE"], q["pIndex"]), NEIS_NONE)
+        if isinstance(r, Exception):
+            raise r
+        return json.dumps(r).encode("utf-8")
+
+
+def run_update(si=None, neis=None, only=("11680",), state=None, **kw):
+    fake = Fake(si, neis)
+    with mock.patch.object(school, "_open", fake):
+        st = school.update(KEYS, state, only=list(only), **kw)
+    return st, fake
+
+
+class SiCallTest(unittest.TestCase):
+    def test_url_codes_and_key(self):
+        fake = Fake({("0", "02"): si_ok([SCHOOL_GN])})
+        with mock.patch.object(school, "_open", fake):
+            self.assertEqual(school.si_call("K", "0", "11680", "02", 2026), [SCHOOL_GN])
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(fake.urls[0]).query))
+        self.assertEqual((q["sidoCode"], q["sggCode"], q["schulKndCode"], q["pbanYr"], q["apiType"], q["apiKey"]),
+                         ("11", "11680", "02", "2026", "0", "K"))
+
+    def test_gwangju_uses_merged_prefix(self):
+        fake = Fake({("0", "02"): si_ok([])})
+        with mock.patch.object(school, "_open", fake):
+            school.si_call("K", "0", "12210", "02", 2026)
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(fake.urls[0]).query))
+        self.assertEqual((q["sidoCode"], q["sggCode"]), ("12", "12210"))
+
+    def test_year_falls_back_when_not_published(self):
+        not_yet = {"resultCode": "fail", "resultMsg": "선택하신 항목은 해당 연도에 공시되지 않은 항목으로 제공이 불가합니다."}
+        years = []
+
+        def fake(url):
+            y = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))["pbanYr"]
+            years.append(y)
+            return json.dumps(not_yet if y == str(time.localtime().tm_year) else si_ok([GRADE_GN])).encode()
+        with mock.patch.object(school, "_open", fake):
+            self.assertEqual(school.si_call("K", "09", "11680", "02"), [GRADE_GN])
+        self.assertEqual(years, [str(time.localtime().tm_year), str(time.localtime().tm_year - 1)])
+
+    def test_other_failure_is_transient(self):
+        fake = Fake({("0", "02"): {"resultCode": "fail", "resultMsg": "인증키 오류"}})
+        with mock.patch.object(school, "_open", fake):
+            with self.assertRaises(school.Transient):
+                school.si_call("K", "0", "11680", "02", 2026)
+
+
+class StateTest(unittest.TestCase):
+    def test_grades_and_growth_kept(self):          # 6학년 150, 3학년 188 → 증감은 output에서 계산 (여기선 저장만)
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN]), ("09", "02"): si_ok([GRADE_GN])})
+        self.assertEqual(st["grades"]["S010000737"]["s"], [120, 140, 188, 154, 170, 150])
+        self.assertEqual(st["grades"]["S010000737"]["per_class"], 21.4)
+        self.assertEqual(st["schools"]["S010000737"]["dong"], "1168010300")
+        self.assertEqual(st["schools"]["S010000737"]["knd"], "초")
+        self.assertEqual(st["schools"]["S010000737"]["sgg"], "11680")
+        self.assertIn("11680", st["sgg_done"])
+        self.assertEqual(st["career"], {})
+
+    def test_no_data_is_empty_not_error(self):
+        st, _ = run_update(si={})
+        self.assertEqual(st["errors"], [])
+        self.assertEqual(st["schools"], {})
+        self.assertIn("11680", st["sgg_done"])
+
+    def test_failed_sgg_not_marked_done(self):
+        st, _ = run_update(si={("0", "03"): school.Transient("HTTP 500"), ("0", "02"): si_ok([SCHOOL_GN])})
+        self.assertNotIn("11680", st["sgg_done"])
+        self.assertEqual(st["schools"], {})          # 일부만 받은 것은 저장하지 않는다
+        self.assertEqual(len(st["errors"]), 1)
+
+    def test_closed_school_skipped_and_zero_students_kept(self):
+        closed = dict(SCHOOL_GN, SCHUL_CODE="S1", CLOSE_YN="Y")
+        new = dict(SCHOOL_GN, SCHUL_CODE="S2")
+        zero = {"SCHUL_CODE": "S2", "COL_S1": 0, "COL_S2": 0, "COL_S3": 0, "COL_S4": 0, "COL_S5": 0, "COL_S6": 0, "COL_SUM": 0}
+        st, _ = run_update(si={("0", "02"): si_ok([closed, new]), ("09", "02"): si_ok([zero])})
+        self.assertEqual(list(st["schools"]), ["S2"])
+        self.assertEqual(st["grades"]["S2"]["s"], [0] * 6)
+
+    def test_refetch_drops_gone_schools(self):
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN])})
+        st["sgg_done"]["11680"] = 0
+        st, _ = run_update(si={("0", "02"): si_ok([dict(SCHOOL_GN, SCHUL_CODE="S9")])}, state=st)
+        self.assertEqual(list(st["schools"]), ["S9"])
+
+    def test_fresh_sgg_skipped(self):
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN])})
+        st, fake = run_update(si={}, state=st)
+        self.assertFalse([u for u in fake.urls if "schoolinfo" in u])
+
+    def test_only_limits_sgg_and_academy(self):
+        _, fake = run_update(only=["11680"])
+        sgg = {dict(urllib.parse.parse_qsl(urllib.parse.urlparse(u).query))["sggCode"] for u in fake.urls if "schoolinfo" in u}
+        atpt = {dict(urllib.parse.parse_qsl(urllib.parse.urlparse(u).query))["ATPT_OFCDC_SC_CODE"] for u in fake.urls if "neis" in u}
+        self.assertEqual(sgg, {"11680"})
+        self.assertEqual(atpt, {"B10"})
+
+    def test_academy_counted_with_paging(self):
+        r = "입시.검정 및 보습"
+        row = aca("학원", "개원", r, "(대치동)")
+        neis = {("B10", "1"): neis_page([row], total=2), ("B10", "2"): neis_page([row], total=2)}
+        st, fake = run_update(neis=neis, **{})
+        self.assertEqual(st["academy"]["by_sgg"], {"11680": {"1168010600": 2}})
+        self.assertEqual([u for u in fake.urls if "neis" in u].__len__(), 2)
+
+    def test_academy_failure_keeps_old(self):
+        old = {"at": 1, "by_sgg": {"11680": {"1168010600": 5}}}
+        st = {"version": school.VERSION, "schools": {}, "grades": {}, "career": {}, "academy": old,
+              "achieve": {}, "sgg_done": {}, "errors": [], "updated_at": None}
+        st, _ = run_update(neis={("B10", "1"): school.Transient("HTTP 500")}, state=st)
+        self.assertEqual(st["academy"]["by_sgg"], {"11680": {"1168010600": 5}})
+        self.assertTrue(st["errors"])
+
+    def test_gwangju_jeonnam_covers_both_offices(self):
+        _, fake = run_update(only=["12210"])
+        atpt = {dict(urllib.parse.parse_qsl(urllib.parse.urlparse(u).query))["ATPT_OFCDC_SC_CODE"] for u in fake.urls if "neis" in u}
+        self.assertEqual(atpt, {"F10", "Q10"})
+
+    def test_fresh_academy_skipped_without_only(self):
+        st = {"version": school.VERSION, "schools": {}, "grades": {}, "career": {}, "achieve": {}, "sgg_done": {},
+              "errors": [], "updated_at": None, "academy": {"at": time.time(), "by_sgg": {}}}
+        with mock.patch.object(school, "_open", Fake()) as f, mock.patch.object(school, "_sgg_codes", return_value=[]):
+            school.update(KEYS, st)
+        self.assertEqual(f.urls, [])
+
+    def test_keys_never_in_state(self):
+        st, _ = run_update(si={("0", "03"): school.Transient("HTTP 500")}, neis={("B10", "1"): school.Transient("x")})
+        blob = json.dumps(st, ensure_ascii=False)
+        self.assertNotIn("SECRET", blob)
+
+    def test_cache_roundtrip(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(school, "CACHE", Path(d) / "c" / "school.json"):
+            self.assertIsNone(school.load_cache())
+            school.save_cache({"version": 1, "x": "한"})
+            self.assertEqual(school.load_cache()["x"], "한")
 
 
 if __name__ == "__main__":
