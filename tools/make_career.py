@@ -66,7 +66,17 @@ def _col(ref: str) -> int:
 
 
 def read_sheet(path: str):
-    """첫 시트의 (1행, 2행, 3행부터) — 문자열 칸은 inlineStr 또는 sharedStrings."""
+    """첫 시트의 (1행, 2행, 3행부터)."""
+    rows = read_rows(path)
+    if len(rows) < 3:
+        raise ValueError(f"{path}: 머리글 두 줄과 자료가 있어야 함")
+    width = max(len(rows[0]), len(rows[1]))
+    pad = lambda r: r + [None] * (width - len(r))  # noqa: E731
+    return pad(rows[0]), pad(rows[1]), rows[2:]
+
+
+def read_rows(path: str) -> list[list]:
+    """첫 시트의 모든 줄 — 문자열 칸은 inlineStr 또는 sharedStrings."""
     with zipfile.ZipFile(path) as z:
         shared = []
         if "xl/sharedStrings.xml" in z.namelist():
@@ -88,11 +98,7 @@ def read_sheet(path: str):
                         r[i] = None if v is None else (shared[int(v.text)] if c.get("t") == "s" else v.text)
                 rows.append(r)
                 el.clear()
-    if len(rows) < 3:
-        raise ValueError(f"{path}: 머리글 두 줄과 자료가 있어야 함")
-    width = max(len(rows[0]), len(rows[1]))
-    pad = lambda r: r + [None] * (width - len(r))  # noqa: E731
-    return pad(rows[0]), pad(rows[1]), rows[2:]
+    return rows
 
 
 def convert(year: int, mid_xlsx: str, high_xlsx: str, dst: str) -> dict[str, int]:

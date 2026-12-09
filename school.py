@@ -1,12 +1,20 @@
 """학군: 법정동 이름표, 학원 주소 → 법정동 묶기, 학교알리미·나이스 받기와 상태 쌓기.
 
 - 동 = 법정동. 읍·면은 읍·면까지 (리 코드는 끝 2자리를 00으로 올림)
-- 국영수 학원 = 학원(교습소 제외) + 개원 + 분야 '입시.검정 및 보습'
+- 국영수 학원 = 학원·교습소 + 개원 + 분야 '입시.검정 및 보습' (교습소는 2026-12-09부터 넣음. 예능·국제화 등 다른 분야는 뺌)
 - 학교알리미 openApi.do (2026-12-08 확인): 2026년에 받은 키는 시·도 통째로 못 부른다 → sggCode(시군구 5자리) 필수.
   sidoCode = 시군구 앞 2자리 (광주·전남 합친 12도 그대로 통함), ADRCD_CD 앞 5자리 = 시군구 (어긋남 없음).
   apiType 0 = 학교 기본(종류 02 초·03 중·04 고), 09 = 학년별 학생·학급 수. 폐교는 09에 없어서 뺀다 —
   폐교 표시는 ABSCH_YN=Y (2026-12-09 은평구 확인: 폐교한 은혜초도 CLOSE_YN은 N, ABSCH_YN은 Y·ABSCH_YMD는 폐교일).
   pbanYr는 올해 → 아직 공시 전이면("공시되지 않은 항목") 작년.
+  공개 API는 최근 3년치만 준다(2026-12-09 확인: 2023을 부르면 "최근 3년동안의 데이터를 제공합니다").
+- 증감수 = 올해 6학년 − 3년 전 3학년 (같은 아이들, 2026-12-09 사용자 결정). 3년 전 3학년은 API에 없어서
+  시군구를 받을 때마다 API의 가장 옛 해(올해−2) 3학년을 state["g3"]에 쌓아 두고(1년 뒤 '3년 전'이 된다),
+  그보다 옛 해(처음 시작한 2023)는 공개용데이터 파일 → tools/make_grade3.py → data/grade3.csv.
+  기준 해(3년 전)에 개교 3년이 안 된 학교는 학생이 차는 중이라 증감수를 비운다 (2026-12-09, 2023년 개교한 부산 명문초가
+  2023년 3학년 0명 → 전국 4위로 올라와서). 개교일 = 개교기념일(FOAS_MEMRD), 없으면 설립일(FOND_YMD).
+  전교생(1~6학년)이 기준 해의 2배 이상인 학교도 비운다 — 옛 학교 옆 새 아파트 입주(의정부 고산초 117→1,303명 등)라
+  학군 신호가 아니어서 (2026-12-09 사용자 결정). 그래서 3년 전 자료는 [3학년, 1~6학년 합]으로 둔다.
 - 나이스 acaInsTiInfo: 시·도교육청 17곳(광주 F10, 전남 Q10은 통합 뒤에도 따로) 코드로, 1000건씩.
 """
 from __future__ import annotations
@@ -31,11 +39,14 @@ NAMES = ROOT / "data" / "bjdong_names.csv"
 CACHE = ROOT / "cache" / "school.json"
 CAREER = ROOT / "data" / "career.csv"
 SNU_MED = ROOT / "data" / "snu_med.csv"
+GRADE3 = ROOT / "data" / "grade3.csv"
 SI_URL = "https://www.schoolinfo.go.kr/openApi.do"
 NEIS_URL = "https://open.neis.go.kr/hub/acaInsTiInfo"
 STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/school-data/school_state.json"
 VERSION = 2
 UNKNOWN = "?"
+NEW_SCHOOL_YEARS = 3    # 증감수 기준 해에 개교한 지 이만큼이 안 됐으면 학생이 차는 중 → 증감수 비움
+GROW_TIMES = 2          # 전교생이 기준 해의 이만큼 배 이상이면 새 아파트 입주 등 → 증감수 비움
 REFRESH_DAYS = 30       # 시군구마다 이만큼 지나면 학교·학년을 다시 받는다
 ACADEMY_DAYS = 6        # 학원은 이만큼 지나면 17곳 전부 다시 (at은 받기가 끝날 때 찍혀서, 7이면 매주 실행이 한 주씩 건너뜀)
 KINDS = {"02": "초", "03": "중", "04": "고"}
@@ -117,12 +128,12 @@ def _sgg_of(rdnma: str, lookup) -> str | None:
 
 
 def academy_counts(rows: list[dict], index) -> dict[str, dict[str, int]]:
-    """국영수 학원 수 → {시군구5: {code10 또는 "?": 수}}. 시군구를 못 찾은 학원은 세지 않고, 동을 못 찾으면 "?"."""
+    """국영수 학원·교습소 수 → {시군구5: {code10 또는 "?": 수}}. 시군구를 못 찾은 곳은 세지 않고, 동을 못 찾으면 "?"."""
     by_name, _ = index
     sgg_by_name = _sgg_lookup(molit.load_codes())
     out: dict[str, dict[str, int]] = {}
     for r in rows:
-        if (r.get("ACA_INSTI_SC_NM") != "학원" or r.get("REG_STTUS_NM") != "개원"
+        if (r.get("ACA_INSTI_SC_NM") not in ("학원", "교습소") or r.get("REG_STTUS_NM") != "개원"
                 or r.get("REALM_SC_NM") != "입시.검정 및 보습"):
             continue
         sgg = _sgg_of(r.get("FA_RDNMA", ""), sgg_by_name)
@@ -150,6 +161,10 @@ class OutOfTime(Exception):
 
 class NotPublished(Transient):
     """그 연도에는 아직 공시 전."""
+
+
+class TooOld(Transient):
+    """공개 API가 주지 않는 옛 연도 (최근 3년만 준다)."""
 
 
 def _open(url: str) -> bytes:
@@ -200,6 +215,8 @@ def si_call(key: str, api_type: str, sgg5: str, knd: str, year: int | None = Non
         return []
     if "공시되지 않은" in msg:
         raise NotPublished(f"학교알리미: {y}년은 공시 전")
+    if "최근 3년" in msg:
+        raise TooOld(f"학교알리미: {y}년은 API로 못 받음 (최근 3년만)")
     raise Transient(f"학교알리미: {msg[:60]}")
 
 
@@ -257,12 +274,35 @@ def load_career(path: Path | None = None) -> dict[str, dict]:
     return out
 
 
+def load_grade3(path: Path | None = None) -> dict[int, dict[str, list[int]]]:
+    """data/grade3.csv (API가 주지 않는 옛 해) → {연도: {"학교코드-02": [3학년 수, 1~6학년 합]}}. 파일이 없으면 {}.
+    합 칸이 없는 옛 모양 줄은 합을 None으로, 모양이 이상한 줄은 건너뛴다 (학군 화면이 통째로 멈추지 않게)."""
+    try:
+        text = (path or GRADE3).read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    out: dict[int, dict[str, list[int]]] = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#") or line.startswith("year,"):
+            continue
+        parts = line.split(",")
+        try:
+            y, code, n3 = int(parts[0]), parts[1].strip(), int(parts[2])
+            total = int(parts[3]) if len(parts) > 3 and parts[3].strip() else None
+        except (IndexError, ValueError):
+            continue
+        out.setdefault(y, {})[f"{code}-02"] = [n3, total]
+    return out
+
+
 # ── 상태 ─────────────────────────────────────────────────────────────
 def empty_state() -> dict:
     """schools·grades·career의 키는 "학교코드-종류"(02 초·03 중·04 고) — 중·고 병설은 학교코드가 같다.
-    모든 항목에 "code"(학교코드)가 들어 있다. schools: code, name, knd(초·중·고), sgg, dong, fond, coedu, lat, lng.
-    grades: code, y, s[6], per_class. career: code, y, grad, sci, flang, auto."""
-    return {"version": VERSION, "schools": {}, "grades": {}, "career": {}, "academy": {}, "achieve": {},
+    모든 항목에 "code"(학교코드)가 들어 있다. schools: code, name, knd(초·중·고), sgg, dong, fond, coedu, lat, lng,
+    opened(개교일 YYYYMMDD 또는 None).
+    grades: code, y, s[6], per_class. career: code, y, grad, sci, flang, auto.
+    g3: {"연도": {학교키: [3학년 학생 수, 1~6학년 합]}} — 증감수(3년 뒤 6학년 − 이 3학년)용, 최근 4개 해만."""
+    return {"version": VERSION, "schools": {}, "grades": {}, "career": {}, "academy": {}, "achieve": {}, "g3": {},
             "sgg_done": {}, "errors": [], "updated_at": None}
 
 
@@ -277,6 +317,15 @@ def _num(v):
         return 0
 
 
+def _ymd(*vals) -> str | None:
+    """처음으로 8자리 숫자인 날짜 (YYYYMMDD). 없으면 None."""
+    for v in vals:
+        v = str(v or "").strip()
+        if len(v) == 8 and v.isdigit():
+            return v
+    return None
+
+
 def _parse_sgg(sgg5: str, by_kind: dict[str, list], grade_rows: list, y: int) -> tuple[dict, dict]:
     schools, grades = {}, {}
     for knd, label in KINDS.items():
@@ -288,7 +337,7 @@ def _parse_sgg(sgg5: str, by_kind: dict[str, list], grade_rows: list, y: int) ->
                 "code": r["SCHUL_CODE"], "name": r.get("SCHUL_NM"), "knd": label, "sgg": sgg5,
                 "dong": dong_code(adr) if len(adr) == 10 else None,
                 "fond": r.get("FOND_SC_CODE"), "coedu": r.get("COEDU_SC_CODE"),
-                "lat": r.get("LTTUD"), "lng": r.get("LGTUD")}
+                "lat": r.get("LTTUD"), "lng": r.get("LGTUD"), "opened": _ymd(r.get("FOAS_MEMRD"), r.get("FOND_YMD"))}
     for r in grade_rows:
         skey = f"{r.get('SCHUL_CODE')}-02"
         if skey in schools:
@@ -298,8 +347,9 @@ def _parse_sgg(sgg5: str, by_kind: dict[str, list], grade_rows: list, y: int) ->
     return schools, grades
 
 
-def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict, dict]:
-    """한 시군구의 (학교, 학년별 — 연도 y 포함). 하나라도 실패하면 Transient — 일부만 저장하지 않게.
+def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict, dict, tuple[int, dict]]:
+    """한 시군구의 (학교, 학년별 — 연도 y 포함, (y−2, {학교키: 그해 3학년 수})). 하나라도 실패하면 Transient — 일부만 저장하지 않게.
+    y−2가 API 범위 밖이라는 답(TooOld)만은 실패가 아니라 빈 자료로 본다.
     응답 모양이 이상해도(칸 없음·목록 아님 등) Transient — 그 시군구만 오류로 남고 나머지는 계속 받는다."""
     by_kind = {}
     for knd in KINDS:
@@ -316,9 +366,19 @@ def _fetch_sgg(key: str, sgg5: str, stop_at: float = float("inf")) -> tuple[dict
         if time.time() > stop_at:
             raise OutOfTime() from None
         rows = si_call(key, "09", sgg5, "02", y)
+    old_y = y - 2   # API가 주는 가장 옛 해 — 쌓아 두면 내년에 '3년 전 3학년'이 된다
+    if time.time() > stop_at:
+        raise OutOfTime()
+    try:
+        old_rows = si_call(key, "09", sgg5, "02", old_y)
+    except TooOld:
+        old_rows = []
     bad = None
     try:
-        return _parse_sgg(sgg5, by_kind, rows, y)
+        schools, grades = _parse_sgg(sgg5, by_kind, rows, y)
+        third = {k: [_num(r.get("COL_S3")), sum(_num(r.get(f"COL_S{i}")) for i in range(1, 7))]
+                 for r in old_rows if (k := f"{r.get('SCHUL_CODE')}-02") in schools}
+        return schools, grades, (old_y, third)
     except (KeyError, IndexError, TypeError, ValueError, AttributeError) as e:
         bad = type(e).__name__
     raise Transient(f"학교알리미 응답 모양 이상 ({bad})")
@@ -364,6 +424,7 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
               academy_tried·academy_ok: 학원을 받으려 했는지·교육청을 하나도 빠짐없이 다 받았는지.
     """
     state = state if state and state.get("version") == VERSION else empty_state()
+    state.setdefault("g3", {})
     state["errors"] = []
     run = state["last_run"] = {"sgg_tried": 0, "sgg_ok": 0, "academy_tried": False, "academy_ok": False}
     stop_at = time.time() + deadline_s
@@ -390,7 +451,7 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
                 break
             run["sgg_tried"] += 1
             try:
-                schools, grades = _fetch_sgg(si_key, sgg5, stop_at)
+                schools, grades, (old_y, third) = _fetch_sgg(si_key, sgg5, stop_at)
             except OutOfTime:   # 이 시군구는 없던 일 (옛 자료 그대로, sgg_done 안 올림)
                 break
             except Transient as e:
@@ -405,6 +466,11 @@ def update(keys: dict, state: dict | None, deadline_s: float = 1500, only: list[
                 state["grades"].pop(c, None)
             state["schools"].update(schools)
             state["grades"].update(grades)
+            g3 = state.setdefault("g3", {})
+            if third:
+                g3.setdefault(str(old_y), {}).update(third)
+            for yr in [k for k in g3 if int(k) < old_y - 2]:   # 최근 4개 해만 (아직 옛 해 자료인 시군구 몫까지)
+                g3.pop(yr)
             state["sgg_done"][sgg5] = int(time.time())
             run["sgg_ok"] += 1
     state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -522,19 +588,29 @@ def output(state: dict) -> dict:
     rows = load_snu_med()
     snu, unmatched = match_snu_med(rows, schools_all)
     grades, career = state.get("grades") or {}, state.get("career") or {}
+    third = load_grade3()   # {연도: {학교키: [3학년 수, 1~6학년 합]}} — 파일(옛 해) + 쌓아 둔 API 자료
+    for yr, by in (state.get("g3") or {}).items():
+        third.setdefault(int(yr), {}).update(by)
+    grade_year = _max_year(grades)
     out = []
     for key, s in schools_all.items():
         if s.get("sgg") not in done or s.get("sgg") not in paths:
             continue
         g, c = grades.get(key), career.get(key) or {}
         gs = list(g["s"]) if g and g.get("s") else None
+        base = (third.get(g["y"] - 3) or {}).get(key) if gs and g.get("y") else None
+        n3, base_total = (base[0], base[1]) if isinstance(base, list) else (base, None)   # 3년 전 3학년 = 올해 6학년과 같은 아이들
+        if n3 is not None and s.get("opened") and int(s["opened"][:4]) > g["y"] - 3 - NEW_SCHOOL_YEARS:
+            n3 = None   # 기준 해에 개교 3년이 안 된 학교 (학생이 차는 중)
+        if n3 is not None and base_total is not None and sum(gs) >= GROW_TIMES * base_total:
+            n3 = None   # 전교생이 2배 넘게 늘었음 (새 아파트 입주 등)
         grad, sci, fl, au = (c.get(k) for k in ("grad", "sci", "flang", "auto"))
         tm = sci + fl + au if s["knd"] == "중" and None not in (sci, fl, au) else None
         hs = snu.get(key) if s["knd"] == "고" else None
         out.append({
             "code": s["code"], "name": s["name"], "knd": s["knd"], "path": paths[s["sgg"]],
             "dong": dong_names.get(s.get("dong"), UNKNOWN), "fond": s.get("fond"), "coedu": s.get("coedu"),
-            "g": gs, "grow": gs[5] - gs[2] if gs else None, "students": sum(gs) if gs else None,
+            "g": gs, "grow": gs[5] - n3 if n3 is not None else None, "students": sum(gs) if gs else None,
             "per_class": g.get("per_class") if g else None,
             "grad": grad, "sci": sci, "flang": fl, "auto": au,
             "tm": tm, "tm_rate": round(tm / grad * 100, 1) if tm is not None and grad else None,
@@ -549,7 +625,9 @@ def output(state: dict) -> dict:
             nm = dong_names.get(code, UNKNOWN)
             d[nm] = d.get(nm, 0) + n
     return {"schools": out, "academy": academy,
-            "meta": {"academy_at": (state.get("academy") or {}).get("at"), "grade_year": _max_year(grades),
+            "meta": {"academy_at": (state.get("academy") or {}).get("at"), "grade_year": grade_year,
+                     "grow_from": grade_year - 3 if grade_year and third.get(grade_year - 3) else None,
+                     "grow_new_from": grade_year - 2 - NEW_SCHOOL_YEARS if grade_year else None, "grow_times": GROW_TIMES,
                      "career_year": _max_year(career), "achieve_term": ach.get("term"),
                      "snu_year": snu_newest_year(rows), "unmatched": unmatched},
             "pending": [paths[s] for s in sorted(paths) if s not in done],

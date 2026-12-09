@@ -33,10 +33,12 @@ class DongTest(unittest.TestCase):
 
     def test_academy_counts_filters(self):
         r = "입시.검정 및 보습"
-        rows = [aca("학원", "개원", r, "(대치동)"), aca("교습소", "개원", r, "(대치동)"),
+        rows = [aca("학원", "개원", r, "(대치동)"), aca("교습소", "개원", r, "(대치동)"),   # 국영수 교습소도 센다 (2026-12-09)
                 aca("학원", "휴원", r, "(대치동)"), aca("학원", "개원", "예능(대)", "(대치동)"),
+                aca("교습소", "개원", "예능(대)", "(대치동)"), aca("학원", "개원", "국제화", "(대치동)"),
+                aca("독서실", "개원", r, "(대치동)"),
                 aca("학원", "개원", r, "3층"), aca("학원", "개원", r, "(대치2동)")]
-        self.assertEqual(school.academy_counts(rows, INDEX), {"11680": {"1168010600": 2, "?": 1}})
+        self.assertEqual(school.academy_counts(rows, INDEX), {"11680": {"1168010600": 3, "?": 1}})
 
     def test_old_sido_name_and_si_gu(self):
         r = "입시.검정 및 보습"
@@ -88,7 +90,7 @@ NEIS_NONE = {"RESULT": {"CODE": "INFO-200", "MESSAGE": "해당하는 데이터�
 
 
 class Fake:
-    """_open 대신: URL을 모아 두고, 학교알리미는 (apiType, 종류), 나이스는 교육청 코드로 응답을 고른다."""
+    """_open 대신: URL을 모아 두고, 학교알리미는 (apiType, 종류, 연도) → 없으면 (apiType, 종류), 나이스는 교육청 코드로 응답을 고른다."""
 
     def __init__(self, si=None, neis=None):
         self.si, self.neis, self.urls = si or {}, neis or {}, []
@@ -97,7 +99,8 @@ class Fake:
         self.urls.append(url)
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
         if "schoolinfo" in url:
-            r = self.si.get((q["apiType"], q["schulKndCode"]), NO_DATA)
+            r = self.si.get((q["apiType"], q["schulKndCode"], q["pbanYr"]),
+                            self.si.get((q["apiType"], q["schulKndCode"]), NO_DATA))
         else:
             r = self.neis.get((q["ATPT_OFCDC_SC_CODE"], q["pIndex"]), NEIS_NONE)
         if isinstance(r, Exception):
@@ -244,6 +247,108 @@ class DeadlineTest(unittest.TestCase):
             st = school.update(KEYS, st, only=["11680"], deadline_s=100)
         self.assertEqual(st["academy"], old)
         self.assertEqual(len(calls), 1)
+
+
+TOO_OLD = {"resultCode": "fail", "resultMsg": "공개API는 최근 3년동안의 데이터를 제공합니다."}
+
+
+class CohortTest(unittest.TestCase):
+    """증감수 = 올해 6학년 − 3년 전 3학년 (같은 아이들). API는 최근 3년만 줘서 가장 옛 해(올해−2)의 3학년을 쌓아 둔다."""
+
+    def setUp(self):
+        self.y = school.date.today().year
+        self.old = str(self.y - 2)
+
+    def test_oldest_api_year_third_grade_saved(self):
+        old_row = dict(GRADE_GN, COL_S3=201)
+        st, fake = run_update(si={("0", "02"): si_ok([SCHOOL_GN]), ("09", "02"): si_ok([GRADE_GN]),
+                                  ("09", "02", self.old): si_ok([old_row, dict(old_row, SCHUL_CODE="GONE")])})
+        self.assertEqual(st["g3"], {self.old: {"S010000737-02": [201, 935]}})   # [3학년, 1~6학년 합], 지금 없는 학교(GONE)는 빼고
+        self.assertEqual(st["grades"]["S010000737-02"]["s"][2], 188)      # 올해 자료는 그대로
+        years = [dict(urllib.parse.parse_qsl(urllib.parse.urlparse(u).query))["pbanYr"]
+                 for u in fake.urls if "apiType=09" in u]
+        self.assertEqual(years, [str(self.y), self.old])
+
+    def test_too_old_answer_is_not_an_error(self):   # 1월 등 올해 공시 전이면 '올해−2'가 API 범위 밖일 수 있다
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN]), ("09", "02"): si_ok([GRADE_GN]),
+                               ("09", "02", self.old): TOO_OLD})
+        self.assertIn("11680", st["sgg_done"])
+        self.assertEqual(st["errors"], [])
+        self.assertEqual(st["g3"], {})
+        self.assertIn("S010000737-02", st["grades"])
+
+    def test_old_year_failure_fails_sgg(self):        # 일시 오류는 그 시군구 전체를 다음에 다시 (일부만 저장 안 함)
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN]), ("09", "02"): si_ok([GRADE_GN]),
+                               ("09", "02", self.old): school.Transient("HTTP 500")})
+        self.assertNotIn("11680", st["sgg_done"])
+        self.assertEqual(st["schools"], {})
+        self.assertEqual(st["g3"], {})
+
+    def test_keeps_four_years_and_drops_older(self):
+        st = school.empty_state()
+        st["g3"] = {"2019": {"X-02": 1}, str(self.y - 4): {"X-02": 2}, str(self.y - 3): {"X-02": 3}}
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN]), ("09", "02"): si_ok([GRADE_GN])}, state=st)
+        self.assertEqual(sorted(st["g3"]), [str(self.y - 4), str(self.y - 3), self.old])
+
+    def test_old_state_without_g3_still_updates(self):   # g3가 없던 옛 상태 파일
+        st = school.empty_state()
+        st.pop("g3")
+        st, _ = run_update(si={("0", "02"): si_ok([SCHOOL_GN]), ("09", "02"): si_ok([GRADE_GN])}, state=st)
+        self.assertEqual(st["g3"], {self.old: {"S010000737-02": [188, 922]}})
+
+    def test_output_cohort_growth(self):
+        st = out_state()                                  # A 초: 2026년 6학년 150
+        st["g3"] = {"2023": {"A-02": [120, 900]}}
+        o = run_output(st)
+        a = {(s["code"], s["knd"]): s for s in o["schools"]}[("A", "초")]
+        self.assertEqual(a["grow"], 30)                   # 150 − 120
+        self.assertEqual(o["meta"]["grow_from"], 2023)
+
+    def test_output_cohort_from_file_and_zero(self):
+        o = run_output(out_state(), grade3={2023: {"A-02": [0, 500]}})   # 3년 전 3학년 0명도 숫자 (6학년 150 − 0)
+        a = {(s["code"], s["knd"]): s for s in o["schools"]}[("A", "초")]
+        self.assertEqual(a["grow"], 150)
+        self.assertEqual(o["meta"]["grow_from"], 2023)
+
+    def test_output_no_cohort(self):
+        o = run_output(out_state(), grade3={2022: {"A-02": [99, 800]}})   # 다른 해 자료는 안 씀
+        a = {(s["code"], s["knd"]): s for s in o["schools"]}[("A", "초")]
+        self.assertIsNone(a["grow"])
+        self.assertIsNone(o["meta"]["grow_from"])
+
+    def test_opening_date_saved(self):   # 개교기념일(FOAS_MEMRD) → 없거나 이상하면 설립일(FOND_YMD) → 둘 다 이상하면 None
+        a = dict(SCHOOL_GN, SCHUL_CODE="S1", FOAS_MEMRD="20230301", FOND_YMD="20210101")
+        b = dict(SCHOOL_GN, SCHUL_CODE="S2", FOAS_MEMRD=" ", FOND_YMD="19830126")
+        c = dict(SCHOOL_GN, SCHUL_CODE="S3", FOAS_MEMRD="0", FOND_YMD=None)
+        st, _ = run_update(si={("0", "02"): si_ok([a, b, c])})
+        self.assertEqual({k: v["opened"] for k, v in st["schools"].items()},
+                         {"S1-02": "20230301", "S2-02": "19830126", "S3-02": None})
+
+    def test_new_school_has_no_growth(self):   # 3년 전 기준 해(2023)에 개교 3년 안 된 학교는 학생이 차는 중 → 증감수 없음
+        st = out_state()
+        st["g3"] = {"2023": {"A-02": 120}}
+        for opened, want in (("20210301", None), ("20230301", None), ("20200901", 30), (None, 30)):
+            st["schools"]["A-02"]["opened"] = opened
+            o = run_output(st)
+            a = {(s["code"], s["knd"]): s for s in o["schools"]}[("A", "초")]
+            self.assertEqual(a["grow"], want, opened)
+            self.assertEqual(o["meta"]["grow_new_from"], 2021)
+
+    def test_whole_school_doubled_has_no_growth(self):   # 전교생(1~6학년)이 기준 해의 2배 이상 → 새 아파트 입주 등 → 증감수 없음
+        st = out_state()                                     # A 초: 2026년 전교생 878
+        for base, want in (([120, 439], None), ([120, 440], 30), (120, 30)):   # 878 ≥ 2×439 / 878 < 2×440 / 옛 모양(숫자만)
+            st["g3"] = {"2023": {"A-02": base}}
+            a = {(s["code"], s["knd"]): s for s in run_output(st)["schools"]}[("A", "초")]
+            self.assertEqual(a["grow"], want, base)
+
+    def test_load_grade3(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "grade3.csv"
+            p.write_text("# 주석\nyear,code,n3,total\n2023,S1,120,700\n2023,S2,0,0\n2022,S1,99,650\n\n"
+                         "2021,S9,5\n이상한 줄\n2021,S8,x,1\n", encoding="utf-8")   # 옛 모양(합 없음)·이상한 줄
+            self.assertEqual(school.load_grade3(p), {2023: {"S1-02": [120, 700], "S2-02": [0, 0]}, 2022: {"S1-02": [99, 650]},
+                                                     2021: {"S9-02": [5, None]}})
+            self.assertEqual(school.load_grade3(Path(d) / "없음.csv"), {})
 
 
 class StateTest(unittest.TestCase):
@@ -493,10 +598,11 @@ def out_state():
     return st
 
 
-def run_output(st, snu_rows=()):
+def run_output(st, snu_rows=(), grade3=None):
     with mock.patch.object(school.molit, "load_codes", return_value=CODES), \
          mock.patch.object(school, "load_dong_index", return_value=({}, DONG)), \
-         mock.patch.object(school, "load_snu_med", return_value=list(snu_rows)):
+         mock.patch.object(school, "load_snu_med", return_value=list(snu_rows)), \
+         mock.patch.object(school, "load_grade3", return_value=dict(grade3 or {})):
         return school.output(st)
 
 
@@ -511,7 +617,7 @@ class OutputTest(unittest.TestCase):
     def test_output_growth_and_rate(self):
         o = run_output(out_state())
         a = self.by_key(o)[("A", "초")]
-        self.assertEqual(a["grow"], -38)          # 150 - 188
+        self.assertIsNone(a["grow"])              # 3년 전(2023) 3학년 자료가 없으면 증감수 없음 (같은 해 6학년−3학년은 안 씀)
         self.assertEqual(a["students"], 878)
         self.assertEqual(a["g"], [100, 110, 188, 160, 170, 150])
         self.assertEqual(a["per_class"], 21.4)

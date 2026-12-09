@@ -281,12 +281,12 @@
       <!-- 위: 막대 4개 (TOP 7, 2×2) / 아래: 표 4개 (칸이 많아 한 줄에 하나, 제목 클릭 정렬, 학교·동 이름 검색) -->
       <div class="sch-grid">
         <div class="sup-panel" id="sch-p1">
-          <div class="sup-head"><h3>학원 많은 지역</h3><span class="sch-unit">국영수 학원 수</span></div>
+          <div class="sup-head"><h3>학원 많은 지역</h3><span class="sch-unit">국영수 학원·교습소 수</span></div>
           <div class="chart-box sch-chart"><canvas id="chart-sch1" aria-label="학원 많은 지역 TOP 7"></canvas></div>
           <p class="sch-empty" id="sch-e1" hidden></p>
         </div>
         <div class="sup-panel" id="sch-p2">
-          <div class="sup-head"><h3>학원 많은 동</h3><span class="sch-unit">국영수 학원 수</span></div>
+          <div class="sup-head"><h3>학원 많은 동</h3><span class="sch-unit">국영수 학원·교습소 수</span></div>
           <div class="chart-box sch-chart"><canvas id="chart-sch2" aria-label="학원 많은 동 TOP 7"></canvas></div>
           <p class="sch-empty" id="sch-e2" hidden></p>
         </div>
@@ -295,20 +295,8 @@
           <div class="chart-box sch-chart"><canvas id="chart-sch3" aria-label="특목·자사고 진학 많은 동 TOP 7"></canvas></div>
           <p class="sch-empty" id="sch-e3" hidden></p>
         </div>
-        <div class="sup-panel" id="sch-p4">
-          <div class="sup-head"><h3>서울대·의대 많은 동</h3><span class="sch-unit">고등학교 서울대+의대 합격자 수</span></div>
-          <div class="chart-box sch-chart"><canvas id="chart-sch4" aria-label="서울대·의대 많은 동 TOP 7"></canvas></div>
-          <p class="sch-empty" id="sch-e4" hidden></p>
-        </div>
       </div>
       <div class="sch-grid sch-tables">
-        <div class="sup-panel">
-          <div class="sup-head"><h3>[학교] 동별 학교 수</h3>
-            <input type="search" class="sch-q" id="sch-q-dong" data-t="sch-t-dong" placeholder="학교·동 이름 검색" aria-label="동별 학교 수 표 검색">
-            <span class="sch-count" id="sch-n-dong"></span>
-          </div>
-          <div class="sup-scroll sch-scroll" id="sch-t-dong"></div>
-        </div>
         <div class="sup-panel">
           <div class="sup-head"><h3>[초] 학년별 학생 수</h3>
             <input type="search" class="sch-q" id="sch-q-ele" data-t="sch-t-ele" placeholder="학교·동 이름 검색" aria-label="초등학교 표 검색">
@@ -322,13 +310,6 @@
             <span class="sch-count" id="sch-n-mid"></span>
           </div>
           <div class="sup-scroll sch-scroll" id="sch-t-mid"></div>
-        </div>
-        <div class="sup-panel">
-          <div class="sup-head"><h3>[고] 서울대·의대 + 학업성취</h3>
-            <input type="search" class="sch-q" id="sch-q-high" data-t="sch-t-high" placeholder="학교·동 이름 검색" aria-label="고등학교 표 검색">
-            <span class="sch-count" id="sch-n-high"></span>
-          </div>
-          <div class="sup-scroll sch-scroll" id="sch-t-high"></div>
         </div>
       </div>
     </div>
@@ -389,8 +370,7 @@
         <tr><td>학교 · 학년별 학생 수</td><td>교육부 학교알리미</td><td>매년</td><td>5월쯤 (정시공시)</td><td>그해 4월 1일 기준</td></tr>
         <tr><td>졸업생 진로 (특목 · 자사고 진학)</td><td>교육부 학교알리미</td><td>매년</td><td>5월쯤</td><td>직전 2월 졸업생 (사이트에는 1년에 한 번 파일로 받아 넣음)</td></tr>
         <tr><td>교과별 학업성취</td><td>교육부 학교알리미</td><td>연 2회</td><td>4월 · 9월</td><td>직전 학기 (사이트에는 자료 신청 뒤 반영)</td></tr>
-        <tr><td>국영수 학원</td><td>시·도교육청 (나이스)</td><td>수시</td><td>등록 · 폐원되는 대로</td><td>현재 영업 중인 학원</td></tr>
-        <tr><td>서울대 · 의대(의치한수약) 합격자</td><td>베리타스알파 (언론 집계)</td><td>매년</td><td>3~4월 (기사)</td><td>그해 입시 결과, 사이트에는 직접 입력</td></tr>
+        <tr><td>국영수 학원 · 교습소</td><td>시·도교육청 (나이스)</td><td>수시</td><td>등록 · 폐원되는 대로</td><td>현재 영업 중인 학원 · 교습소</td></tr>
       </tbody>
     </table></div>
     <p class="note">공표일은 보통 그렇다는 날이고, 기관 사정에 따라 바뀔 수 있습니다. 이 사이트에는 발표 뒤 다음 자동 갱신 때 반영됩니다.

@@ -1,7 +1,11 @@
 "use strict";
 /* 부동산 탭 > 학군: 고른 지역 안에서 학군지로 꼽히는 동 찾기
-   위: 막대 4개 (각 TOP 7) — 학원 많은 지역 / 학원 많은 동 / 특목·자사고 진학 많은 동 / 서울대·의대 많은 동
-   아래: 표 4개 — [학교] 동별 학교 수 / [초] 학년별 학생 수 / [중] 특목·자사고 진학 + 학업성취 / [고] 서울대·의대 + 학업성취
+   위: 막대 3개 (각 TOP 7) — 학원 많은 지역 / 학원 많은 동 / 특목·자사고 진학 많은 동
+   아래: 표 2개 — [초] 학년별 학생 수 / [중] 특목·자사고 진학 + 학업성취
+   고등학교(의치한약수 막대·[고] 표)는 2026-12-09 사용자 결정으로 뺐다 — 무료로 볼 수 있는 의치한약수 숫자가 원문과 달라서.
+   (school.py의 snu_med.csv 읽기는 남겨 두었다. 되살릴 때 화면만 다시 붙이면 된다.)
+   ('[학교] 동별 학교 수' 표는 2026-12-09 사용자 요청으로 뺐다.)
+   서울대는 쓰지 않는다 (2026-12-09): 서울대 상위는 전국에서 뽑는 학교가 대부분이라 동네 학군을 잘 못 보여 준다.
    자료: /api/school (school.py output). 아직 다 못 받은 시군구(pending)는 차트·표에서 빼고 "받는 중"으로 알린다.
    realestate.js(re, reRegion, reTitle, esc)와 app.js(css, alpha, charts)를 함께 쓴다. */
 
@@ -16,10 +20,10 @@ const SCH = {
 };
 const SCH_TOP = 7;
 const SCH_TYPE_MS = 150;   // 검색 칸: 글자를 칠 때마다 다시 그리지 않고, 멈춘 뒤 이만큼 지나서 한 번 (큰 표는 한 번에 0.1초 넘게 걸림)
-const SCH_COLOR = { aca: "#3d86c6", tm: "#5a2bb0", sm: "#e8157a" };
+const SCH_COLOR = { aca: "#3d86c6", tm: "#5a2bb0" };
 const SCH_HEAT = "#3d86c6";                        // 표 숫자 칸: 클수록 진하게
 const SCH_UP = "#e0525e", SCH_DOWN = "#3b7be0";    // 증감수: + 빨강, − 파랑
-const SCH_CHARTS = ["chart-sch1", "chart-sch2", "chart-sch3", "chart-sch4"];
+const SCH_CHARTS = ["chart-sch1", "chart-sch2", "chart-sch3"];
 const schColl = new Intl.Collator("ko");
 
 const schN = (v) => (v == null ? "-" : Number(v).toLocaleString("ko-KR"));
@@ -93,15 +97,12 @@ function schRender(key) {
   const dongs = new Map();
   const dongOf = (p, dong) => {
     const k = `${p}|${dong}`;
-    if (!dongs.has(k)) dongs.set(k, { path: p, dong, sido: p.split("/")[0], gu: schGu(p), ele: 0, mid: 0, high: 0, sum: 0, aca: 0, tm: 0, sm: 0 });
+    if (!dongs.has(k)) dongs.set(k, { path: p, dong, gu: schGu(p), aca: 0, tm: 0 });
     return dongs.get(k);
   };
-  const kindKey = { 초: "ele", 중: "mid", 고: "high" };
   for (const s of schools) {
     const g = dongOf(s.path, s.dong);
-    if (kindKey[s.knd]) { g[kindKey[s.knd]]++; g.sum++; }
     if (s.knd === "중" && s.tm != null) g.tm += s.tm;
-    if (s.knd === "고") g.sm += (s.snu || 0) + (s.med || 0);
   }
   let acaTotal = 0;
   for (const [p, by] of aca) {
@@ -133,23 +134,16 @@ function schRender(key) {
   schBar(2, dongBar((g) => g.aca), SCH_COLOR.aca, "곳", "이 지역은 학원 자료가 없습니다.");
   schBar(3, meta.career_year ? dongBar((g) => g.tm) : [], SCH_COLOR.tm, "명",
     meta.career_year ? "이 지역은 특목·자사고 진학자가 없습니다." : "특목·자사고 진학 자료가 아직 없습니다.");
-  schBar(4, meta.snu_year ? dongBar((g) => g.sm) : [], SCH_COLOR.sm, "명",
-    meta.snu_year ? "이 지역은 서울대·의대 합격자 자료가 없습니다." : "서울대·의대 자료 입력 전 (베리타스알파 기사로 1년에 한 번 입력)");
 
-  // ── 표 4개 ──
+  // ── 표 2개 ──
   const one = (v) => (v == null ? "-" : Number(v).toFixed(1));
   const pct = (v) => (v == null ? "-" : `${Number(v).toFixed(1)}%`);
   const ach = (v) => (v == null ? (meta.achieve_term ? "-" : "준비 중") : String(v));
   const base = [{ k: "gu", label: "시군구" }, { k: "dong", label: "동", fmt: schDong }, { k: "name", label: "학교명" }, { k: "fond", label: "구분" }];
   const rowsOf = (knd) => schools.filter((s) => s.knd === knd).map((s) => ({ ...s, gu: schGu(s.path) }));
-  schTable("sch-t-dong", [
-    { k: "sido", label: "시·도" }, { k: "gu", label: "시군구" }, { k: "dong", label: "동", fmt: schDong },
-    { k: "ele", label: "초", num: true, heat: true }, { k: "mid", label: "중", num: true, heat: true },
-    { k: "high", label: "고", num: true, heat: true }, { k: "sum", label: "합산", num: true, heat: true, sort0: true },
-  ], [...dongs.values()].filter((g) => g.sum > 0));
   schTable("sch-t-ele", [...base,
     ...[1, 2, 3, 4, 5, 6].map((i) => ({ k: `g${i}`, label: `${i}학년`, num: true, heat: true })),
-    { k: "grow", label: "증감수(6학년−3학년)", num: true, heat: "div", fmt: schSigned, sort0: true },
+    { k: "grow", label: "증감수(3년 전 3학년→6학년)", num: true, heat: "div", fmt: schSigned, sort0: true },
     { k: "students", label: "학생 수", num: true, heat: true },
     { k: "per_class", label: "학급당", num: true, heat: true, fmt: one },
   ], rowsOf("초").map((r) => { (r.g || []).forEach((v, i) => { r[`g${i + 1}`] = v; }); return r; }));
@@ -162,33 +156,29 @@ function schRender(key) {
     { k: "tm_rate", label: "진학률(합산÷졸업생)", num: true, heat: true, fmt: pct },
     { k: "achieve", label: "학업성취", num: true, heat: true, fmt: ach },
   ], rowsOf("중"));
-  schTable("sch-t-high", [...base, { k: "coedu", label: "남녀공학", fmt: schCoedu },
-    { k: "grad", label: "졸업생 수", num: true, heat: true, sort0: !meta.snu_year },
-    { k: "med", label: "의대(의치한수약)", num: true, heat: true },
-    { k: "snu", label: "서울대", num: true, heat: true },
-    { k: "sm", label: "서울대+의대", num: true, heat: true, sort0: !!meta.snu_year },
-    { k: "achieve", label: "학업성취", num: true, heat: true, fmt: ach },
-  ], rowsOf("고").map((r) => ({ ...r, sm: r.snu == null && r.med == null ? null : (r.snu || 0) + (r.med || 0) })));
 
   // ── 위 한 줄과 아래 안내 ──
-  sub.textContent = `학교 ${schools.length.toLocaleString("ko-KR")}곳 · 국영수 학원 ${acaTotal.toLocaleString("ko-KR")}곳 · ` +
+  sub.textContent = `학교 ${schools.length.toLocaleString("ko-KR")}곳 · 국영수 학원·교습소 ${acaTotal.toLocaleString("ko-KR")}곳 · ` +
     "막대는 많은 순 TOP 7, 표는 칸 제목을 누르면 정렬";
   const day = (t) => { const x = new Date(t * 1000); return `${x.getFullYear()}.${String(x.getMonth() + 1).padStart(2, "0")}.${String(x.getDate()).padStart(2, "0")}`; };
   note.textContent = [
-    "출처: 학교알리미(학교·학생 수·졸업생 진로), 나이스 학원교습소정보(학원)" + (meta.snu_year ? ", 베리타스알파(서울대·의대)." : "."),
+    "출처: 학교알리미(학교·학생 수·졸업생 진로), 나이스 학원교습소정보(학원).",
     (meta.academy_at ? `학원: ${day(meta.academy_at)} 기준,` : "학원: 전국을 아직 다 받지 못했고,") +
-      " 국영수(입시·검정 및 보습) 학원만 셌습니다(1인 교습소·예체능 학원 제외). 동을 못 찾은 학원은 '학원 많은 지역' 합계에만 들어갑니다.",
-    meta.grade_year ? `학생 수: 학교알리미 ${meta.grade_year}년 공시. 증감수 = 6학년 − 3학년 (플러스면 고학년이 늘어나는 곳).` : "",
+      " 국영수(입시·검정 및 보습) 학원과 교습소를 셌습니다(예체능·어학원 등 다른 분야 제외). 동을 못 찾은 곳은 '학원 많은 지역' 합계에만 들어갑니다.",
+    meta.grade_year
+      ? `학생 수: 학교알리미 ${meta.grade_year}년 공시. ` + (meta.grow_from
+        ? `증감수 = 올해 6학년 − ${meta.grow_from}년 3학년 (같은 아이들이 3년 사이 몇 명 늘었는지, 플러스면 전학 온 학생이 더 많은 곳). 3년 전에 없던 학교, ` +
+          `${meta.grow_new_from}년 이후 개교한 학교(학생이 아직 차는 중), ` +
+          `전교생이 3년 사이 ${meta.grow_times}배 이상 늘어난 학교(새 아파트 입주 등)는 '-'.`
+        : "증감수: 3년 전 3학년 자료가 아직 없어 '-'로 나옵니다.")
+      : "",
     meta.career_year
       ? `특목·자사고 진학: 학교알리미 공개용데이터 ${meta.career_year}년 공시 (${meta.career_year}년 2월 졸업생). ` +
         "과학고 숫자에 영재학교 진학은 따로 나오지 않아 빠져 있습니다."
       : "특목·자사고 진학: 자료가 아직 없습니다.",
     meta.achieve_term
       ? `학업성취: ${meta.achieve_term} 공시, 국어·영어·수학 A(우수) 비율의 전국 백분위(100 = 전국 최상위). 내신 기반이라 학교마다 시험 난이도 차이가 있어 보조 지표.`
-      : "학업성취: 에듀데이터서비스 자료 신청 중 (받으면 표시).",
-    meta.snu_year
-      ? `서울대·의대: ${meta.snu_year}년 입시, 베리타스알파 집계, 상위권 학교 위주·공개 거부 학교 제외. 의대(의치한수약) = 의대·치대·한의대·수의대·약대 합격자 합계.`
-      : "서울대·의대: 자료 입력 전 (베리타스알파 기사로 1년에 한 번 입력).",
+      : "학업성취: 자료 신청 중 (받으면 표시).",
     meta.unmatched?.length ? `맞추지 못한 학교: ${meta.unmatched.join(", ")}.` : "",
     wait ? `${wait}.` : "",
   ].filter(Boolean).join(" ");
