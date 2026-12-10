@@ -138,7 +138,7 @@ function schRender(key) {
   // ── 표 2개 ──
   const one = (v) => (v == null ? "-" : Number(v).toFixed(1));
   const pct = (v) => (v == null ? "-" : `${Number(v).toFixed(1)}%`);
-  const ach = (v) => (v == null ? (meta.achieve_term ? "-" : "준비 중") : String(v));
+  const ach = (v) => (v == null ? (meta.achieve_term ? "-" : "준비 중") : meta.achieve_avg ? Number(v).toFixed(1) : String(v));
   const base = [{ k: "gu", label: "시군구" }, { k: "dong", label: "동", fmt: schDong }, { k: "name", label: "학교명" }, { k: "fond", label: "구분" }];
   const rowsOf = (knd) => schools.filter((s) => s.knd === knd).map((s) => ({ ...s, gu: schGu(s.path) }));
   schTable("sch-t-ele", [...base,
@@ -176,7 +176,10 @@ function schRender(key) {
       ? `특목·자사고 진학: 학교알리미 공개용데이터 ${meta.career_year}년 공시 (${meta.career_year}년 2월 졸업생). ` +
         "과학고 숫자에 영재학교 진학은 따로 나오지 않아 빠져 있습니다."
       : "특목·자사고 진학: 자료가 아직 없습니다.",
-    meta.achieve_term
+    meta.achieve_avg
+      ? `학업성취: ${meta.achieve_term} 공시, 국어·영어·수학 평균점수(전국 중학교 가운데 약 72점). ` +
+        `학교마다 시험이 달라 보조 지표. 학생이 적은 학교(졸업생 ${meta.achieve_min / 3}명 미만)와 자료가 없는 학교는 '-'.`
+      : meta.achieve_term
       ? `학업성취: ${meta.achieve_term} 공시, 국어·영어·수학 A(우수) 비율의 전국 백분위(100 = 전국 최상위). 내신 기반이라 학교마다 시험 난이도 차이가 있어 보조 지표.`
       : "학업성취: 자료 신청 중 (받으면 표시).",
     meta.unmatched?.length ? `맞추지 못한 학교: ${meta.unmatched.join(", ")}.` : "",

@@ -40,12 +40,14 @@ CACHE = ROOT / "cache" / "school.json"
 CAREER = ROOT / "data" / "career.csv"
 SNU_MED = ROOT / "data" / "snu_med.csv"
 GRADE3 = ROOT / "data" / "grade3.csv"
+ACHIEVE = ROOT / "data" / "achieve.csv"   # 중학교 국영수 평균점수 (tools/make_achieve.py)
 SI_URL = "https://www.schoolinfo.go.kr/openApi.do"
 NEIS_URL = "https://open.neis.go.kr/hub/acaInsTiInfo"
 STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/school-data/school_state.json"
 VERSION = 2
 UNKNOWN = "?"
 NEW_SCHOOL_YEARS = 3    # 증감수 기준 해에 개교한 지 이만큼이 안 됐으면 학생이 차는 중 → 증감수 비움
+ACHIEVE_MIN_STUDENTS = 90   # 전교생이 이보다 적은 중학교는 학업성취 '-' (몇 명만 잘해도 평균이 튀어서, 2026-12-10 사용자 결정)
 GROW_TIMES = 2          # 전교생이 기준 해의 이만큼 배 이상이면 새 아파트 입주 등 → 증감수 비움
 REFRESH_DAYS = 30       # 시군구마다 이만큼 지나면 학교·학년을 다시 받는다
 ACADEMY_DAYS = 6        # 학원은 이만큼 지나면 17곳 전부 다시 (at은 받기가 끝날 때 찍혀서, 7이면 매주 실행이 한 주씩 건너뜀)
@@ -271,6 +273,24 @@ def load_career(path: Path | None = None) -> dict[str, dict]:
         code, y, knd, grad, sci, flang, auto = line.split(",")
         out[f"{code}-{knd}"] = {"code": code, "y": int(y), "grad": int(grad), "sci": _opt_int(sci), "flang": _opt_int(flang),
                      "auto": _opt_int(auto)}
+    return out
+
+
+def load_achieve(path: Path | None = None) -> dict[str, dict]:
+    """data/achieve.csv → {"학교코드-03": {"y": 연도, "avg": 국영수 평균}}. 파일이 없거나 이상한 줄은 건너뜀."""
+    try:
+        text = (path or ACHIEVE).read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    out = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#") or line.startswith("code,"):
+            continue
+        parts = line.split(",")
+        try:
+            out[f"{parts[0].strip()}-03"] = {"y": int(parts[1]), "avg": float(parts[5])}
+        except (IndexError, ValueError):
+            continue
     return out
 
 
@@ -584,6 +604,7 @@ def output(state: dict) -> dict:
     dong_names = load_dong_index()[1]
     ach = state.get("achieve") or {}
     score = ach.get("score") or {}
+    ach_file = {} if score else load_achieve()   # 받은 학교알리미 점수(state)가 없으면 파일의 평균점수
     schools_all = state.get("schools") or {}
     rows = load_snu_med()
     snu, unmatched = match_snu_med(rows, schools_all)
@@ -605,6 +626,8 @@ def output(state: dict) -> dict:
         if n3 is not None and base_total is not None and sum(gs) >= GROW_TIMES * base_total:
             n3 = None   # 전교생이 2배 넘게 늘었음 (새 아파트 입주 등)
         grad, sci, fl, au = (c.get(k) for k in ("grad", "sci", "flang", "auto"))
+        # 작은 학교: 전교생 90명 미만. 중학교는 학년별 학생 수가 없어 졸업생(한 학년) 30명 미만으로 본다. 둘 다 모르면 작다고 보지 않음
+        small = (sum(gs) < ACHIEVE_MIN_STUDENTS) if gs else (grad is not None and grad < ACHIEVE_MIN_STUDENTS // 3)
         tm = sci + fl + au if s["knd"] == "중" and None not in (sci, fl, au) else None
         hs = snu.get(key) if s["knd"] == "고" else None
         out.append({
@@ -614,7 +637,7 @@ def output(state: dict) -> dict:
             "per_class": g.get("per_class") if g else None,
             "grad": grad, "sci": sci, "flang": fl, "auto": au,
             "tm": tm, "tm_rate": round(tm / grad * 100, 1) if tm is not None and grad else None,
-            "achieve": score.get(key),
+            "achieve": score.get(key) if score else (None if key not in ach_file or small else ach_file[key]["avg"]),
             "snu": hs["snu"] if hs else None, "med": hs["med"] if hs else None})
     academy: dict[str, dict] = {}
     for sgg, by in ((state.get("academy") or {}).get("by_sgg") or {}).items():
@@ -628,7 +651,8 @@ def output(state: dict) -> dict:
             "meta": {"academy_at": (state.get("academy") or {}).get("at"), "grade_year": grade_year,
                      "grow_from": grade_year - 3 if grade_year and third.get(grade_year - 3) else None,
                      "grow_new_from": grade_year - 2 - NEW_SCHOOL_YEARS if grade_year else None, "grow_times": GROW_TIMES,
-                     "career_year": _max_year(career), "achieve_term": ach.get("term"),
+                     "career_year": _max_year(career), "achieve_term": ach.get("term") or (str(max(v["y"] for v in ach_file.values())) if ach_file else None),
+                     "achieve_avg": bool(ach_file), "achieve_min": ACHIEVE_MIN_STUDENTS,
                      "snu_year": snu_newest_year(rows), "unmatched": unmatched},
             "pending": [paths[s] for s in sorted(paths) if s not in done],
             "updated_at": state.get("updated_at"), "errors": state.get("errors", [])}

@@ -598,8 +598,9 @@ def out_state():
     return st
 
 
-def run_output(st, snu_rows=(), grade3=None):
+def run_output(st, snu_rows=(), grade3=None, achieve=None):
     with mock.patch.object(school.molit, "load_codes", return_value=CODES), \
+         mock.patch.object(school, "load_achieve", return_value=dict(achieve or {})), \
          mock.patch.object(school, "load_dong_index", return_value=({}, DONG)), \
          mock.patch.object(school, "load_snu_med", return_value=list(snu_rows)), \
          mock.patch.object(school, "load_grade3", return_value=dict(grade3 or {})):
@@ -651,6 +652,36 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(self.by_key(o)[("B", "고")]["achieve"], 77)
         self.assertIsNone(self.by_key(o)[("B", "중")]["achieve"])
         self.assertEqual(o["meta"]["achieve_term"], "2025")
+
+    def test_achieve_avg_from_file(self):
+        st = out_state()
+        st["schools"]["S-03"] = srec("S", "작은중", "중", "27260")
+        st["schools"]["G-03"] = srec("G", "큰중", "중", "27260")
+        st["grades"]["S-03"] = {"y": 2026, "code": "S", "s": [30, 30, 29], "per_class": 10}   # 89명 < 90
+        st["grades"]["G-03"] = {"y": 2026, "code": "G", "s": [30, 30, 30], "per_class": 10}   # 90명
+        st["schools"]["T-03"] = srec("T", "졸업생적은중", "중", "27260")
+        st["schools"]["U-03"] = srec("U", "모르는중", "중", "27260")
+        st["career"]["T-03"] = {"code": "T", "y": 2025, "grad": 29, "sci": 0, "flang": 0, "auto": 0}   # 학년당 30명 미만
+        st["career"]["B-03"] = {"code": "B", "y": 2025, "grad": 30, "sci": 0, "flang": 0, "auto": 0}
+        o = run_output(st, achieve={"B-03": {"y": 2025, "avg": 78.5}, "S-03": {"y": 2025, "avg": 94.7},
+                                    "G-03": {"y": 2025, "avg": 70.1}, "T-03": {"y": 2025, "avg": 90.0},
+                                    "U-03": {"y": 2025, "avg": 71.0}})
+        k = self.by_key(o)
+        self.assertEqual(k[("B", "중")]["achieve"], 78.5)    # 졸업생 30명
+        self.assertIsNone(k[("T", "중")]["achieve"])         # 졸업생 29명 → '-'
+        self.assertEqual(k[("U", "중")]["achieve"], 71.0)    # 학생 수를 모르면 그대로
+        self.assertIsNone(k[("S", "중")]["achieve"])         # 작은 학교는 '-'
+        self.assertEqual(k[("G", "중")]["achieve"], 70.1)
+        self.assertIsNone(k[("B", "고")]["achieve"])         # 고등학교는 자료 없음
+        self.assertEqual(o["meta"]["achieve_term"], "2025")
+        self.assertTrue(o["meta"]["achieve_avg"])
+
+    def test_load_achieve(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "a.csv"
+            f.write_text("# 주석\ncode,year,kor,eng,math,avg\nS1,2025,80.7,80.6,84.6,82.0\n깨진줄\n", encoding="utf-8")
+            self.assertEqual(school.load_achieve(f), {"S1-03": {"y": 2025, "avg": 82.0}})
+            self.assertEqual(school.load_achieve(Path(d) / "없음.csv"), {})
 
     def test_pending_sgg_excluded(self):
         o = run_output(out_state())
