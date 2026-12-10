@@ -46,6 +46,22 @@ const RE_HIDE = new Set(["전국", "수도권", "6개광역시", "5개광역시"
 const RE_TOP_ORDER = ["서울특별시", "경기도", "인천광역시", "세종특별자치시", "대전광역시", "부산광역시",
   "대구광역시", "울산광역시", "광주광역시", "강원특별자치도", "충청북도", "충청남도",
   "전북특별자치도", "전라남도", "경상북도", "경상남도", "제주특별자치도"];
+// 지방 도는 가격과 상관없이 맨 뒤에 이 순서로 (사용자 요청)
+const RE_PROV_ORDER = ["경상북도", "경상남도", "충청북도", "충청남도", "강원특별자치도", "전북특별자치도", "전라남도"];
+// 화면에 보이는 이름만 예전 이름으로 (사용자 요청). 지역 키는 다른 자료와 맞추는 데 쓰므로 그대로 둔다
+const RE_SHOW = { "강원특별자치도": "강원도", "전북특별자치도": "전라북도" };
+const reShow = (s) => String(s).replace(/강원특별자치도|전북특별자치도/g, (m) => RE_SHOW[m]);
+// KB가 '시'를 떼고 낸 지역도 화면에는 '시'를 붙여 보여준다 (사용자 요청). 키는 그대로
+const RE_NAME = { "경상남도/양산": "양산시", "경상남도/거제": "거제시" };
+const reParts = (key) => key.split("/").map((p, i, a) => RE_NAME[a.slice(0, i + 1).join("/")] ?? p);
+const reName = (r) => reShow(RE_NAME[r.key] ?? r.name);   // 지역 목록에 보이는 이름
+const reLast = (key) => reShow(reParts(key).pop());   // 키의 마지막 이름 (화면용)
+// 기타지방(지방 도) 아래 시·군·구는 목록 이름 옆에 인구를 적는다 (사용자 요청)
+const RE_POP_TOPS = new Set([...RE_PROV_ORDER, "제주특별자치도"]);
+const rePopTag = (r) => {
+  const v = r.level >= 1 && RE_POP_TOPS.has(r.key.split("/")[0]) ? re.pop?.[r.key] : null;
+  return v ? `<span class="re-path" title="주민등록인구 ${re.popMonth ? re.popMonth.replace("-", ".") + " " : ""}${v.toLocaleString("ko-KR")}명">${(v / 10000).toFixed(1)}만</span>` : "";
+};
 
 const re = {
   data: null, loading: false,
@@ -77,7 +93,7 @@ const reSource = (sid, key) => {
   for (let k = key; k; k = reRegion(k)?.parent) if (re.data.series[sid]?.data[k]) return k;
   return null;
 };
-const reTitle = (key) => key.split("/").filter((p, i, a) => i === a.length - 1 || !/개구$/.test(p)).join(" ");
+const reTitle = (key) => reShow(reParts(key).filter((p, i, a) => i === a.length - 1 || !/개구$/.test(p)).join(" "));
 
 /* ── 지역 목록 ──────────────────────────────────── */
 // KB ㎡당 아파트 평균매매가(최신 달, 만원/㎡). 없으면 null
@@ -99,7 +115,10 @@ function reTree() {
   for (const [p, list] of Object.entries(kids)) {
     if (p) list.sort((a, b) => { const [pa, na] = rank(a), [pb, nb] = rank(b); return pb - pa || nb - na; });
   }
+  // 지방 도(RE_PROV_ORDER)는 맨 뒤에 정해진 순서로, 나머지는 RE_TOP_ORDER 순서로
   const tops = (kids[""] || []).slice().sort((a, b) => {
+    const va = RE_PROV_ORDER.indexOf(a.key), vb = RE_PROV_ORDER.indexOf(b.key);
+    if (va >= 0 || vb >= 0) return (va < 0 ? -1 : va) - (vb < 0 ? -1 : vb);
     const ia = RE_TOP_ORDER.indexOf(a.name), ib = RE_TOP_ORDER.indexOf(b.name);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
   });
@@ -108,19 +127,20 @@ function reTree() {
     const id = "re-r-" + r.key.replace(/[^\w가-힣]/g, "_");
     let h = `<div class="re-node${r.agg ? " agg" : ""}">` +
       `<button type="button" class="tw${has ? "" : " leaf"}" data-tw="${esc(r.key)}" aria-label="${esc(r.name)} ${open ? "접기" : "펼치기"}" aria-expanded="${open}">${open ? "−" : "+"}</button>` +
-      `<label for="${id}"><input type="radio" name="re-region" id="${id}" value="${esc(r.key)}"${r.key === re.region ? " checked" : ""}><span>${esc(r.name)}</span></label></div>`;
+      `<label for="${id}"><input type="radio" name="re-region" id="${id}" value="${esc(r.key)}"${r.key === re.region ? " checked" : ""}><span>${esc(reName(r))}</span>${rePopTag(r)}</label></div>`;
     if (has && open) h += `<div class="re-kids">${kids[r.key].map((k) => node(k, depth + 1)).join("")}</div>`;
     return h;
   };
   if (q) {
     // 검색: 이름에 검색어가 들어간 지역을 '상위 지역' 표시와 함께 평평하게
-    const hits = re.data.regions.filter((r) => !RE_HIDE.has(r.key) && r.name.replace(/\s/g, "").includes(q)).slice(0, 80);
+    const hits = re.data.regions.filter((r) => !RE_HIDE.has(r.key) &&
+      (r.name + reName(r)).replace(/\s/g, "").includes(q)).slice(0, 80);   // 새 이름·예전 이름 둘 다로 찾기
     box.innerHTML = hits.length ? hits.map((r) => {
       const id = "re-r-" + r.key.replace(/[^\w가-힣]/g, "_");
       const path = r.parent ? reTitle(r.parent) : "";
       return `<div class="re-node"><button type="button" class="tw leaf" tabindex="-1" aria-hidden="true"></button>` +
         `<label for="${id}"><input type="radio" name="re-region" id="${id}" value="${esc(r.key)}"${r.key === re.region ? " checked" : ""}>` +
-        `<span>${esc(r.name)}</span><span class="re-path">${esc(path)}</span></label></div>`;
+        `<span>${esc(reName(r))}</span>${rePopTag(r)}<span class="re-path">${esc(path)}</span></label></div>`;
     }).join("") : `<p class="note">'${esc(q)}'에 맞는 지역이 없습니다.</p>`;
   } else {
     box.innerHTML = tops.map((r) => node(r, 0)).join("");
@@ -137,7 +157,7 @@ function reChips() {
     const on = has && re.on.has(sid);
     return `<button type="button" class="re-chip" data-sid="${sid}" style="--c:${color}" aria-pressed="${on}"` +
       `${has ? (src !== re.region ? ` title="${esc(reTitle(src))} 값"` : "") : ` disabled title="${esc(reTitle(re.region))}은(는) 이 자료가 없습니다"`}>` +
-      `${esc(name)}${has && src !== re.region ? `<small style="opacity:.7">(${esc(src.split("/").pop())})</small>` : ""}</button>`;
+      `${esc(name)}${has && src !== re.region ? `<small style="opacity:.7">(${esc(reLast(src))})</small>` : ""}</button>`;
   }).join("");
 }
 
@@ -239,7 +259,7 @@ function reRender() {
         bars.push({ y, a, p, x });
       });
       if (!bars.length) continue;
-      const lab = src !== key ? `${name}(${src.split("/").pop()})` : name;
+      const lab = src !== key ? `${name}(${reLast(src)})` : name;
       const half = re.data.series.ipju.plan_until;   // 예정 자료 마지막 달 'YYYY-MM' (그해는 그 달까지만)
       scales.y_ipju = { display: false, beginAtZero: true, grace: "4%" };
       const last = bars.at(-1);
@@ -293,7 +313,7 @@ function reRender() {
         ? { position: "left", grace: "4%", ticks: { color: css("--muted") }, grid: { color: css("--rule") }, border: { display: false } }
         : { display: false, grace: "4%" };
     const unit = re.data.series[sid].meta.unit === "%" ? "%" : "";
-    const lab = src !== key ? `${name}(${src.split("/").pop()})` : name;   // 상위 지역 값이면 이름 옆에 표시
+    const lab = src !== key ? `${name}(${reLast(src)})` : name;   // 상위 지역 값이면 이름 옆에 표시
     if (sid === "unsold" || sid === "unsold_done") {
       // 미분양은 선 그래프 (0부터 눈금), 끝 이름표는 '호' 단위 정수로.
       // 2000~2006년은 매년 12월 값만 있어서 그 구간은 점선으로 구분
@@ -443,8 +463,8 @@ function reConv2(key, from, to) {
   const share = inRange((dw ? rePoints("deal_wolse", dw) : []).filter(([d, w]) => jm.has(d) && jm.get(d) + w > 0)
     .map(([d, w]) => [d, +(w / (jm.get(d) + w) * 100).toFixed(2)]));
   const sets = [];
-  const gapLab = cs && cs !== key ? `전환율−전세금리(${cs.split("/").pop()})` : "전환율−전세금리";
-  const shareLab = dw && dw !== key ? `월세거래비율(${dw.split("/").pop()})` : "월세거래비율";
+  const gapLab = cs && cs !== key ? `전환율−전세금리(${reLast(cs)})` : "전환율−전세금리";
+  const shareLab = dw && dw !== key ? `월세거래비율(${reLast(dw)})` : "월세거래비율";
   if (gap.length) {
     sets.push(line("기준(0)", [[gap[0][0], 0], [gap.at(-1)[0], 0]], alpha(css("--muted"), 0.9), {
       unit: "%p", yAxisID: "y", borderWidth: 1.5, borderDash: [6, 5], noHover: true, endText: "" }));
@@ -617,6 +637,12 @@ async function reInit() {
         for (const r of re.data.regions) {
           if (r.level === 0) { if (pop[r.key] != null) re.pop[r.key] = pop[r.key]; continue; }   // 시·도 (적정 공급 점선용)
           if (/개구$/.test(r.name)) continue;
+          if (r.key.split("/").pop().includes("·")) {   // KB '제주·서귀포'처럼 묶인 지역은 각 시 인구를 더한다
+            const top = r.key.split("/")[0];
+            const vs = r.key.split("/").pop().split("·").map((n) => pop[`${top}/${n}`] ?? pop[`${top}/${n}시`]);
+            if (vs.every((v) => v != null)) re.pop[r.key] = vs.reduce((a, b) => a + b, 0);
+            continue;
+          }
           const parts = r.key.split("/").filter((x) => !/개구$/.test(x));
           const last = parts.pop(), base = parts.length ? parts.join("/") + "/" : "";
           const hit = [last, last + "시", last.replace(/시$/, "")].map((x) => base + x).find((c) => pop[c] != null);

@@ -81,5 +81,51 @@ class KbMergeTest(unittest.TestCase):
         self.assertEqual(out["series"]["sale"]["data"]["전라남도/목포시"], [0, [5.0]])
 
 
+class KbHubRatioTest(unittest.TestCase):
+    """엑셀에 전세가율이 없는 지방 시군구를 KB 데이터허브 값으로 채우기."""
+
+    def test_hub_name_matches_region_key(self):
+        names = ["포항시", "포항시 남구", "포항시 북구", "경주시", "거제시"]
+        self.assertEqual(kb.hub_match("경상북도/포항시", names), "포항시")
+        self.assertEqual(kb.hub_match("경상북도/포항시/남구", names), "포항시 남구")
+        self.assertEqual(kb.hub_match("경상남도/거제", names), "거제시")      # 엑셀은 '거제', 허브는 '거제시'
+        self.assertIsNone(kb.hub_match("경상북도/김천시", names))
+
+    def _out(self):
+        regions = [{"key": k, "name": k.split("/")[-1], "parent": k.rsplit("/", 1)[0] if "/" in k else None,
+                    "level": k.count("/"), "agg": False}
+                   for k in ["경상북도", "경상북도/포항시", "경상북도/포항시/남구", "경상북도/김천시",
+                             "대구광역시", "대구광역시/중구"]]
+        return {"regions": regions, "series": {"ratio": {"meta": {}, "data": {
+            "경상북도": [0, [70.0]], "대구광역시/중구": [0, [60.0]]}}}}
+
+    def test_fill_only_missing_local_regions(self):
+        calls = []
+
+        def fake(code):
+            calls.append(code)
+            return {"dates": ["202112", "202201", "202202", "202203"],
+                    "rows": [("포항시", [None, 80.94, 0, 82.6]), ("포항시 남구", [None, None, 78.1, 80.4])]}
+
+        out = kb.fill_ratio_from_hub(self._out(), fake)
+        d = out["series"]["ratio"]["data"]
+        self.assertEqual(calls, ["4700000000"])                     # 경북만, 한 번만 부른다 (대구는 엑셀에 있음)
+        jan22 = kb.month_no(2022, 1)
+        self.assertEqual(d["경상북도/포항시"], [jan22, [80.94, None, 82.6]])   # 0은 빈칸
+        self.assertEqual(d["경상북도/포항시/남구"], [jan22 + 1, [78.1, 80.4]])
+        self.assertNotIn("경상북도/김천시", d)                         # 허브에 없으면 그대로 비워 둔다
+        self.assertEqual(d["경상북도"], [0, [70.0]])                  # 엑셀 값은 손대지 않는다
+        self.assertEqual(out["series"]["ratio"]["hub"], ["경상북도/포항시", "경상북도/포항시/남구"])
+        self.assertNotIn("hub_error", out)
+
+    def test_hub_failure_keeps_excel_data(self):
+        def broken(code):
+            raise kb.SourceError("접속 실패")
+
+        out = kb.fill_ratio_from_hub(self._out(), broken)
+        self.assertNotIn("경상북도/포항시", out["series"]["ratio"]["data"])
+        self.assertIn("접속 실패", out["hub_error"])
+
+
 if __name__ == "__main__":
     unittest.main()

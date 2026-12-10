@@ -32,9 +32,9 @@ const schDong = (d) => (d === "?" ? "동 모름" : d);
 // 학교알리미 남녀공학 칸은 '남'·'녀'로 와서 화면에서는 남학교·여학교로 (남녀공학은 그대로)
 const schCoedu = (v) => (v === "남" ? "남학교" : v === "녀" ? "여학교" : v ?? "-");
 // 시·도를 뺀 시군구 이름 ('경기도/수원시/영통구' → '수원시 영통구'). 세종처럼 시·도뿐이면 시·도 이름
-const schGu = (p) => { const s = p.split("/"); return s.slice(1).join(" ") || s[0]; };
+const schGu = (p) => { const s = p.split("/"); return reShow(s.slice(1).join(" ") || s[0]); };
 // base 아래 경로를 띄어 쓴 이름 ('대구광역시/수성구', base '대구광역시' → '수성구'). 같으면 끝 이름
-const schRel = (p, base) => (base ? p.slice(base.length + 1) : p).split("/").filter(Boolean).join(" ") || p.split("/").pop();
+const schRel = (p, base) => reShow((base ? p.slice(base.length + 1) : p).split("/").filter(Boolean).join(" ") || p.split("/").pop());
 
 // 받아 온 자료를 넣고, 지역 키 맞추기용 경로 목록을 만든다
 function schLoad(d) {
@@ -115,7 +115,7 @@ function schRender(key) {
   // ── 막대 4개 ──
   const top = (arr, f) => arr.filter((x) => f(x) > 0).sort((a, b) => f(b) - f(a)).slice(0, SCH_TOP);
   const G = [...dongs.values()].filter((g) => g.dong !== "?");
-  const dongBar = (f) => top(G, f).map((g) => ({ label: [g.dong, g.gu], v: f(g), tip: `${g.path.split("/").join(" ")} ${g.dong}` }));
+  const dongBar = (f) => top(G, f).map((g) => ({ label: [g.dong, g.gu], v: f(g), tip: `${reShow(g.path.split("/").join(" "))} ${g.dong}` }));
   // ① 학원 많은 지역: 바로 아래 지역 합계. 고른 곳 바로 아래가 동이면 숨긴다
   const depth = path ? path.split("/").length : 0;
   const leaf = ![...schools.map((s) => s.path), ...aca.map(([p]) => p)].some((p) => p.split("/").length > depth);
@@ -128,7 +128,7 @@ function schRender(key) {
       if (c == null) continue;
       reg.set(c, (reg.get(c) || 0) + Object.values(by).reduce((a, b) => a + b, 0));
     }
-    const items = top([...reg].map(([c, v]) => ({ label: c, v, tip: path ? `${path.split("/").join(" ")} ${c}` : c })), (x) => x.v);
+    const items = top([...reg].map(([c, v]) => ({ label: reShow(c), v, tip: reShow(path ? `${path.split("/").join(" ")} ${c}` : c) })), (x) => x.v);
     schBar(1, items, SCH_COLOR.aca, "곳", "이 지역은 학원 자료가 없습니다.");
   }
   schBar(2, dongBar((g) => g.aca), SCH_COLOR.aca, "곳", "이 지역은 학원 자료가 없습니다.");

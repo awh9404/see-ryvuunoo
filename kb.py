@@ -307,6 +307,81 @@ def merge_regions(out: dict) -> dict:
     return out
 
 
+# ── 지방 시군구 전세가율: KB 데이터허브 ─────────────────────────────────
+# 월간 엑셀의 전세가율 시트에는 지방이 도 단위까지만 있다 (포항·청주·창원 등은 없음).
+# 같은 KB 주택가격동향조사 값이 KB부동산 데이터허브(data.kbland.kr)에는 시군구까지 있어서
+# 엑셀에 전세가율이 없는 지역만 여기서 채운다 (지방 시군구는 2022.01부터).
+# 공식 API가 아니라 데이터허브 화면이 쓰는 주소라, 바뀌면 채우지 못하고 엑셀 값만 쓴다.
+HUB_URL = "https://data-api.kbland.kr/bfmstat/weekMnthlyHuseTrnd/dealCntstTnantRato"
+# 우리 시·도 키 → 데이터허브 지역코드 (전라남도 시·군은 허브에서 '광주'(전남광주통합) 아래에 있음)
+HUB_CODES = {"강원특별자치도": "5100000000", "충청북도": "4300000000", "충청남도": "4400000000",
+             "전북특별자치도": "5200000000", "전라남도": "1200000000", "경상북도": "4700000000",
+             "경상남도": "4800000000"}
+
+
+def hub_fetch(code: str) -> dict:
+    """데이터허브에서 시·도 하나의 하위 지역 아파트 전세가율 전체 기간 → {"dates": [YYYYMM], "rows": [(이름, 값들)]}."""
+    q = urllib.parse.urlencode({"title": "아파트 매매가격대비 전세가격비율", "기간": "99", "매물종별구분": "01",
+                                "단위": "(단위:%)", "지역코드": code})
+    req = urllib.request.Request(f"{HUB_URL}?{q}", headers={"User-Agent": UA, "Referer": "https://data.kbland.kr/"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = json.loads(r.read().decode("utf-8"))["dataBody"]["data"]
+        return {"dates": data["날짜리스트"], "rows": [(x["지역명"], x["dataList"]) for x in data["데이터리스트"]]}
+    except Exception as e:  # noqa: BLE001
+        raise SourceError(f"KB 데이터허브 전세가율 받기 실패({code}): {e}") from None
+
+
+def hub_match(key: str, names: list[str]) -> str | None:
+    """'경상북도/포항시/남구' ↔ 허브 이름 '포항시 남구', '경상남도/거제' ↔ '거제시'."""
+    def same(a: str, b: str) -> bool:
+        return a == b or a + "시" == b or b + "시" == a
+
+    parts = key.split("/")[1:]
+    for n in names:
+        hp = n.split()
+        if len(hp) == len(parts) and all(same(a, b) for a, b in zip(parts, hp)):
+            return n
+    return None
+
+
+def fill_ratio_from_hub(out: dict, fetch=hub_fetch) -> dict:
+    """엑셀에 전세가율이 없는 지방 시군구를 데이터허브 값으로 채운다. 실패하면 out["hub_error"]에 적고 엑셀 값만 둔다."""
+    ratio = out["series"].get("ratio")
+    if not ratio:
+        return out
+    d = ratio["data"]
+    out.pop("hub_error", None)
+    want: dict[str, list[str]] = {}
+    for rg in out["regions"]:
+        top = rg["key"].split("/")[0]
+        if rg["level"] >= 1 and top in HUB_CODES and rg["key"] not in d:
+            want.setdefault(top, []).append(rg["key"])
+    filled, errors = [], []
+    for top, keys in want.items():
+        try:
+            hub = fetch(HUB_CODES[top])
+        except Exception as e:  # noqa: BLE001 — 허브 쪽 문제로 KB 자료 전체를 버리지 않게
+            errors.append(str(e))
+            continue
+        months = [month_no(int(ym[:4]), int(ym[4:6])) for ym in hub["dates"]]
+        rows = dict(hub["rows"])
+        for key in keys:
+            name = hub_match(key, list(rows))
+            if not name:
+                continue
+            vals = {m: round(float(v), 3) for m, v in zip(months, rows[name])
+                    if isinstance(v, (int, float)) and v > 0}
+            if vals:
+                lo, hi = min(vals), max(vals)
+                d[key] = [lo, [vals.get(m) for m in range(lo, hi + 1)]]
+                filled.append(key)
+    ratio["hub"] = sorted(filled)
+    if errors:
+        out["hub_error"] = "; ".join(errors)
+    return out
+
+
 def parse(data: bytes) -> dict:
     book = Book(data)
     regions = build_regions(book)
@@ -371,8 +446,10 @@ def fetch(prev: dict | None = None) -> dict:
     info = latest_file()
     if prev and prev.get("source_file") == info["원본파일명"] and prev.get("version") == VERSION:
         prev.pop("error", None)
+        if prev.get("hub_error"):   # 지난번 데이터허브 받기가 실패했으면 그것만 다시
+            fill_ratio_from_hub(prev)
         return prev
-    out = parse(download(info))
+    out = fill_ratio_from_hub(parse(download(info)))
     out["source_file"] = info["원본파일명"]
     out["fetched_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     out["version"] = VERSION
@@ -380,7 +457,8 @@ def fetch(prev: dict | None = None) -> dict:
 
 
 # ── 내 PC 서버용 캐시 ─────────────────────────────────────────────────
-VERSION = 5  # 읽는 방식이 바뀌면 올려서 다시 읽게 함 (4: 지수의 0을 빈칸으로, 5: ㎡당 평균매매가 추가)
+VERSION = 6  # 읽는 방식이 바뀌면 올려서 다시 읽게 함 (4: 지수의 0을 빈칸으로, 5: ㎡당 평균매매가 추가,
+#              6: 지방 시군구 전세가율을 데이터허브로 채움)
 CACHE = Path(__file__).resolve().parent / "cache" / "kb.json"
 _lock = threading.Lock()
 
