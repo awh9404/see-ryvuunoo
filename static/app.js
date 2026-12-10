@@ -36,7 +36,7 @@ const DELTA_LABEL = { D: "전일 대비", W: "전주 대비", M: "전월 대비"
 const state = {
   data: null,
   bondYears: 0, fxYears: 0,   // 0 = 전체(2020~)
-  basis: "new", m1Years: 0, m2Years: 0, usM1Years: 3, usM2Years: 3, usCpiYears: 15, usPceYears: 15, usOilYears: 15, usJobYears: 3, longBasis: "old", longAvg: "all", longHouse: true, group: "total", mortYears: 0,
+  basis: "new", m1Years: 0, m2Years: 0, usM1Years: 3, usM2Years: 3, usCpiYears: 15, usPceYears: 15, usOilYears: 15, usJobYears: 3, longBasis: "old", longHouse: true, group: "total", mortYears: 0,
 };
 const charts = {};
 const $ = (s) => document.querySelector(s);
@@ -104,7 +104,7 @@ function setupHover() {
     const items = [];
     chart.data.datasets.forEach((ds, di) => {
       const meta = chart.getDatasetMeta(di);
-      if (meta.hidden || ds.noHover || !meta.data.length) return;
+      if (!chart.isDatasetVisible(di) || ds.noHover || !meta.data.length) return;
       // x 좌표로 이진 탐색
       let lo = 0, hi = meta.data.length - 1;
       while (hi - lo > 1) { const mid = (lo + hi) >> 1; (meta.data[mid].x < pos.x ? (lo = mid) : (hi = mid)); }
@@ -389,13 +389,17 @@ const shadeBands = {
     const { ctx, chartArea: a, scales: { x } } = chart;
     ctx.save();
     for (const [s, e, name] of opts.bands || []) {
-      const end = new Date(e + "-01"); end.setMonth(end.getMonth() + 1);   // 끝 달의 마지막까지
+      const end = e ? new Date(e + "-01") : null;   // 끝 달이 없으면 아직 진행 중 → 그래프 오른쪽 끝까지
+      if (end) end.setMonth(end.getMonth() + 1);   // 끝 달의 마지막까지
       const x0 = Math.max(a.left, x.getPixelForValue(new Date(s + "-01").getTime()));
-      const x1 = Math.min(a.right, x.getPixelForValue(end.getTime()));
+      const x1 = end ? Math.min(a.right, x.getPixelForValue(end.getTime())) : a.right;
       if (x1 <= x0) continue;
       ctx.fillStyle = opts.fill; ctx.fillRect(x0, a.top, x1 - x0, a.bottom - a.top);
+      if (opts.above && a.right - a.left < 700) continue;   // 좁은 화면에서는 이름이 겹치므로 칠하기만
       ctx.fillStyle = opts.text; ctx.font = "11px Pretendard Variable, sans-serif"; ctx.textAlign = "center";
-      ctx.fillText(name, (x0 + x1) / 2, a.top + 14);   // 구간 안쪽 위 (위쪽 범례와 겹치지 않게)
+      // 기본: 구간 안쪽 위 (위쪽 범례와 겹치지 않게), above: 그래프 바로 위
+      const tw = ctx.measureText(name).width / 2;
+      ctx.fillText(name, Math.min((x0 + x1) / 2, chart.width - tw - 2), opts.above ? a.top - 8 : a.top + 14);
     }
     ctx.restore();
   },
@@ -495,6 +499,70 @@ function renderUsJob() {
     "회색 구간은 코로나 팬데믹 경기침체(2020.02~04)입니다.";
 }
 
+/* ── 경제성장률 · 기준금리 · 물가 (2000~) ───────────── */
+// 회색 구간 [시작 달, 끝 달(없으면 진행 중), 이름] — 사용자가 준 참고 그림에서 읽은 기간. 자유롭게 고치세요.
+const GROWTH_SHADES = [
+  ["2002-12", "2005-03", "내수위축"],
+  ["2008-01", "2009-02", "글로벌금융위기"],
+  ["2011-08", "2013-02", "유럽재정위기"],
+  ["2019-11", "2020-05", "코로나팬데믹"],
+  ["2022-03", "2022-12", "3고악재"],
+  ["2026-02", null, "이란전쟁"],
+];
+// 대통령 취임일 ["YYYY-MM-DD", "이름"]
+const PRESIDENTS = [
+  ["2003-02-25", "노무현"], ["2008-02-25", "이명박"], ["2013-02-25", "박근혜"],
+  ["2017-05-10", "문재인"], ["2022-05-10", "윤석열"], ["2025-06-04", "이재명"],
+];
+// 취임일 세로 점선 + 그래프 안쪽 위에 이름
+const presidentLines = {
+  id: "presidentLines",
+  afterDatasetsDraw(chart, _a, opts) {
+    const { ctx, chartArea: a, scales: { x } } = chart;
+    ctx.save();
+    ctx.font = "600 11px Pretendard Variable, sans-serif"; ctx.textAlign = "left";
+    for (const [d, name] of opts.items || []) {
+      const px = x.getPixelForValue(new Date(d).getTime());
+      if (px < a.left || px > a.right) continue;
+      ctx.strokeStyle = alpha(opts.rule, 0.55); ctx.setLineDash([3, 4]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke();
+      ctx.fillStyle = opts.text;
+      ctx.fillText(name, Math.min(px + 4, a.right - ctx.measureText(name).width - 2), a.top + 14);
+    }
+    ctx.restore();
+  },
+};
+function renderGrowth() {
+  const gdp = S("kr_gdp_yoy"), base = S("kr_base_rate_m"), us = S("us_fed_m"), cpi = S("kr_cpi_yoy");
+  if (!gdp || !base || !us || !cpi) return;
+  const from = "2000-01-01";
+  const pts = (s) => s.points.filter((p) => p[0] >= from);
+  const quarter = (x) => { const m = +x.slice(5, 7); return ` (${x.slice(0, 4)}년 ${Math.floor((m - 1) / 3) + 1}분기)`; };
+  const end = (name, p) => `${name} ${p.at(-1)[1].toFixed(2)}`;
+  const g = pts(gdp), k = pts(base), u = pts(us), c = pts(cpi);
+  const sets = [
+    line("GDP 성장률", g, css("--up"), { unit: "%", borderWidth: 2, labelNote: quarter, endText: end("GDP", g) }),
+    line("한국 기준금리", k, css("--kr"), { unit: "%", borderWidth: 2, stepped: true, endText: end("한국 기준금리", k) }),
+    line("미국 기준금리", u, css("--us"), { unit: "%", borderWidth: 2, stepped: true, hidden: true, endText: end("미국 기준금리", u) }),
+    line("소비자물가 상승률", c, css("--accent3"), { unit: "%", borderWidth: 2, endText: end("물가", c) }),
+  ];
+  const opts = baseOptions({ freq: "M", yUnit: "%" });
+  const ink = css("--ink"), rule = css("--rule");
+  opts.scales.y.grid.color = (ctx) => (ctx.tick.value === 0 ? ink : rule);
+  opts.layout = { padding: { top: 22, right: 120 } };   // 위: 위기 구간 이름, 오른쪽: 선 끝 이름표
+  opts.plugins.legend.position = "bottom";             // 위쪽은 위기 구간 이름 자리
+  opts.plugins.shadeBands = { bands: GROWTH_SHADES, fill: alpha(css("--muted"), 0.14), text: css("--muted"), above: true };
+  opts.plugins.presidentLines = { items: PRESIDENTS, rule: css("--muted"), text: css("--ink") };
+  if (charts["chart-growth"]) charts["chart-growth"].destroy();
+  charts["chart-growth"] = new Chart(document.getElementById("chart-growth"),
+    { type: "line", data: { datasets: sets }, options: opts, plugins: [shadeBands, presidentLines, endLabels] });
+  $("#growth-note").textContent =
+    `GDP 성장률은 실질 GDP(원계열)의 전년 같은 분기 대비(${fmtDate(g.at(-1)[0], "Q")}까지), ` +
+    `소비자물가 상승률은 소비자물가지수의 전년 같은 달 대비(${fmtDate(c.at(-1)[0], "M")}까지), 출처 한국은행 ECOS. ` +
+    "기준금리는 달마다 평균한 값이며, 미국은 2008.12 전까지 목표치, 그 뒤는 목표범위 상단(FRED)입니다. " +
+    "미국 기준금리는 범례를 눌러 켜고 끌 수 있습니다. 회색 구간은 주요 경기 충격 시기(참고용), 점선은 대통령 취임일입니다.";
+}
+
 /* 한국 차트 공통: 사건 세로선 켜기 (위쪽은 사건 이름 자리, 범례는 아래로) */
 function withEvents(opts, extra = {}) {
   opts.layout = { ...(opts.layout || {}), padding: { ...((opts.layout || {}).padding || {}), top: 34 } };
@@ -541,12 +609,11 @@ const eventLines = {
 function renderLong() {
   const s = S(state.longBasis === "old" ? "m1m2_long" : "m1m2_long_new"), pts = s.points;
   const red = css("--up"), ink = css("--ink");
-  const win = state.longAvg === "all" ? pts : lastYears(pts, 10);
-  const avg = win.reduce((t, p) => t + p[1], 0) / win.length;
+  const avg = pts.reduce((t, p) => t + p[1], 0) / pts.length;
   const label = state.longBasis === "old" ? "M1/구 M2" : "M1/신 M2";
   const sets = [
     line(label, pts, red, { unit: "%", borderWidth: 2, yAxisID: "y" }),
-    line(`M1/M2 ${state.longAvg === "all" ? "전체" : "최근 10년"} 평균`, [[win[0][0], avg], [pts.at(-1)[0], avg]],
+    line("M1/M2 전체 평균", [[pts[0][0], avg], [pts.at(-1)[0], avg]],
          alpha(red, 0.6), { unit: "%", borderWidth: 1.2, borderDash: [6, 4], noHover: true, yAxisID: "y" }),
   ];
   if (state.longHouse) {
@@ -561,7 +628,7 @@ function renderLong() {
 
   const last = pts.at(-1);
   $("#long-note").textContent =
-    `${fmtDate(win[0][0], "M")}~${fmtDate(last[0], "M")} 평균 ${fmt(avg, "%")}, 최신 ${fmtDate(last[0], "M")} ${fmt(last[1], "%")} ` +
+    `${fmtDate(pts[0][0], "M")}~${fmtDate(last[0], "M")} 평균 ${fmt(avg, "%")}, 최신 ${fmtDate(last[0], "M")} ${fmt(last[1], "%")} ` +
     `(평균 대비 ${last[1] >= avg ? "+" : "−"}${fmtDelta(last[1] - avg, "%")}). 평잔 원계열 기준.` +
     (s.break_at ? ` ${fmtDate(s.break_at, "M")}부터는 현재 통계(${label}), 그 전은 과거 통계로 보정 없이 이었습니다. ` +
                   `과거 통계의 M1은 정의가 달라 기준 변경선에서 수준이 끊깁니다.` : "") +
@@ -594,7 +661,8 @@ function renderMortgage() {
   const y = state.mortYears;
   const sets = [
     line("주담대 금리(신규)", lastYears(S("kr_mortgage").points, y), css("--kr"), { unit: "%", yAxisID: "y" }),
-    line("기준금리(월평균)", lastYears(S("kr_base_rate_m").points, y), css("--muted"), { unit: "%", yAxisID: "y", stepped: true }),
+    line("기준금리(월평균)", lastYears(S("kr_base_rate_m").points.filter((p) => p[0] >= "2001-01-01"), y), css("--muted"),
+         { unit: "%", yAxisID: "y", stepped: true }),
     line("가산금리 (오른쪽)", lastYears(S("kr_mortgage_spread").points, y), css("--pop"),
          { unit: "%p", yAxisID: "y1", borderWidth: 2.4 }),
   ];
@@ -611,7 +679,7 @@ const endLabels = {
     const items = chart.data.datasets.map((ds, i) => {
       const meta = chart.getDatasetMeta(i);
       const pt = meta.data.at(-1);
-      if (!pt || meta.hidden) return null;
+      if (!pt || !chart.isDatasetVisible(i)) return null;
       return { y: pt.y, x: pt.x, color: ds.borderColor, text: ds.endText ?? `${ds.short || ds.label} ${ds.data.at(-1).y.toFixed(2)}` };
     }).filter(Boolean).sort((p, q) => p.y - q.y);
     for (let i = 1; i < items.length; i++) items[i].y = Math.max(items[i].y, items[i - 1].y + 15);
@@ -642,7 +710,7 @@ function renderStatus() {
 }
 function renderAll() {
   renderStatus(); renderHero(); renderTiles(); renderBond(); renderFx();
-  renderLong(); renderMoney(); renderSurvey(); renderMortgage(); renderUsCpi(); renderUsPce(); renderUsOil(); renderUsJob();
+  renderGrowth(); renderLong(); renderMoney(); renderSurvey(); renderMortgage(); renderUsCpi(); renderUsPce(); renderUsOil(); renderUsJob();
 }
 
 async function load(force = false) {
@@ -708,7 +776,6 @@ document.addEventListener("DOMContentLoaded", () => {
   seg("#us-oil-range", "usOilYears", "y", renderUsOil, Number);
   seg("#us-job-range", "usJobYears", "y", renderUsJob, Number);
   seg("#long-basis", "longBasis", "b", renderLong);
-  seg("#long-avg", "longAvg", "a", renderLong);
   $("#long-house").addEventListener("change", (e) => { state.longHouse = e.target.checked; if (state.data) renderLong(); });
   seg("#svy-group", "group", "g", renderSurvey);
   seg("#mort-range", "mortYears", "y", renderMortgage, Number);

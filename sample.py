@@ -6,7 +6,7 @@ import random
 from datetime import date, timedelta
 
 from calc import Series, shift_month
-from indicators import MORTGAGE_START, RAW, START
+from indicators import GROWTH_START, RAW, START
 
 
 def _weekdays(start: date, end: date):
@@ -75,7 +75,7 @@ def generate(today: date | None = None) -> dict[str, Series]:
     raw["kr_fx_reserves"] = [(f"{m}-01", round(v, 1)) for m, v in
                              zip(months, _walk(rng, len(months), 3850, 25, 3700, 4400, 0.02, 4150))]
     raw["kr_base_rate_long"] = [(d.isoformat(), _step(KR_BASE, d.isoformat()))
-                                for d in _weekdays(MORTGAGE_START, today)]
+                                for d in _weekdays(GROWTH_START, today)]
     base_m = {}
     for d, v in raw["kr_base_rate_long"]:
         base_m.setdefault(d[:7], v)
@@ -170,4 +170,18 @@ def generate(today: date | None = None) -> dict[str, Series]:
         sat += timedelta(days=7)
     raw["us_icsa"] = [(w, round(v, -3)) for w, v in
                       zip(weeks, _walk(urng, len(weeks), 250_000, 8_000, 150_000, 700_000, 0.02, 330_000))]
+    # 경제성장률·물가·미국 기준금리 장기 (2000~): 다른 샘플 값이 바뀌지 않게 따로 난수를 쓴다
+    grng = random.Random(23)
+    gdp_q = [f"{m}-01" for m in _months("2000-01", shift_month(cur_ym, -3)) if int(m[5:7]) % 3 == 1]
+    raw["kr_gdp_yoy"] = [(d, round(v, 1)) for d, v in zip(gdp_q, _walk(grng, len(gdp_q), 4.5, 0.8, -3, 9, 0.1, 3))]
+    cpi_m = list(_months("1999-01", last_ym))
+    lvl, cpi = 60.0, []
+    for m in cpi_m:
+        lvl *= 1 + (0.0022 + grng.gauss(0, 0.002))
+        cpi.append((f"{m}-01", round(lvl, 3)))
+    raw["kr_cpi"] = cpi
+    raw["us_fed_target_old"] = [(d.isoformat(), _step(US_FF, d.isoformat()) + 0.25)
+                                for d in _weekdays(GROWTH_START, date(2008, 12, 15))]
+    raw["us_fed_upper_long"] = [(d.isoformat(), _step(US_FF, d.isoformat()) + 0.25)
+                                for d in _weekdays(date(2008, 12, 16), today)]
     return raw

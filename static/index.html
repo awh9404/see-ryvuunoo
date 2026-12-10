@@ -75,15 +75,20 @@
     <p class="note">가산금리 = 예금은행 주담대 금리(신규취급액) − 기준금리 월평균. 주담대 금리 통계는 2001.09부터 있습니다.</p>
   </section>
 
+  <section class="panel growth" aria-labelledby="growth-title">
+    <div class="panel-head">
+      <h2 id="growth-title">경제성장률 · 기준금리 · 물가</h2>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-growth" aria-label="한국 GDP 성장률, 한국·미국 기준금리, 소비자물가 상승률 (2000년부터)"></canvas></div>
+    <p class="note" id="growth-note"></p>
+  </section>
+
   <section class="panel longrun" aria-labelledby="long-title">
     <div class="panel-head">
       <h2 id="long-title">M1/M2 비율 (단기유동자금 비율)</h2>
       <div class="controls">
         <div class="seg" id="long-basis" role="group" aria-label="M2 기준">
           <button data-b="old" class="on">구 M2(수익증권 포함)</button><button data-b="new">신 M2(2026 개편)</button>
-        </div>
-        <div class="seg" id="long-avg" role="group" aria-label="평균 기간">
-          <button data-a="all" class="on">전체 평균</button><button data-a="10">최근 10년 평균</button>
         </div>
         <label class="check"><input type="checkbox" id="long-house" checked> 서울 아파트 매매지수</label>
       </div>

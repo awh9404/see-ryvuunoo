@@ -115,12 +115,14 @@ function reTree() {
   for (const [p, list] of Object.entries(kids)) {
     if (p) list.sort((a, b) => { const [pa, na] = rank(a), [pb, nb] = rank(b); return pb - pa || nb - na; });
   }
-  // 지방 도(RE_PROV_ORDER)는 맨 뒤에 정해진 순서로, 나머지는 RE_TOP_ORDER 순서로
+  // 시·도도 비싼 곳(KB ㎡당 아파트 평균매매가)부터. 가격이 없으면 RE_TOP_ORDER 순서로 뒤에.
+  // 지방 도(RE_PROV_ORDER)는 가격과 상관없이 맨 뒤에 정해진 순서로
   const tops = (kids[""] || []).slice().sort((a, b) => {
     const va = RE_PROV_ORDER.indexOf(a.key), vb = RE_PROV_ORDER.indexOf(b.key);
     if (va >= 0 || vb >= 0) return (va < 0 ? -1 : va) - (vb < 0 ? -1 : vb);
+    const pa = rePrice(a.key) ?? -1, pb = rePrice(b.key) ?? -1;
     const ia = RE_TOP_ORDER.indexOf(a.name), ib = RE_TOP_ORDER.indexOf(b.name);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    return pb - pa || (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
   });
   const node = (r, depth) => {
     const has = (kids[r.key] || []).length > 0, open = re.open.has(r.key);

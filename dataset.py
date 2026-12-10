@@ -207,6 +207,14 @@ def build(cache: dict, today: date | None = None) -> dict:
     base_m = calc.monthly_average_step(raw["kr_base_rate_long"])
     put("kr_base_rate_m", base_m, {**_meta("kr_base_rate"), "name": "기준금리(월평균)", "freq": "M"},
         ["kr_base_rate_long"])
+    # ── 경제성장률·기준금리·물가 장기 차트 (2000~)
+    put("kr_gdp_yoy", raw["kr_gdp_yoy"], _meta("kr_gdp_yoy"), ["kr_gdp_yoy"])
+    put("kr_cpi_yoy", [p for p in calc.yoy(raw["kr_cpi"]) if p[0] >= "2000-01-01"],
+        {"name": "소비자물가 상승률(전년동월비)", "unit": "%", "freq": "M", "source": "한국은행 ECOS (계산)"}, ["kr_cpi"])
+    us_daily = sorted([p for p in raw["us_fed_target_old"] if p[0] < "2008-12-16"] + raw["us_fed_upper_long"])
+    put("us_fed_m", calc.monthly_average_step(us_daily),
+        {"name": "미국 기준금리(월평균)", "unit": "%", "freq": "M", "source": "FRED"},
+        ["us_fed_target_old", "us_fed_upper_long"])
     put("kr_mortgage_spread", calc.diff(raw["kr_mortgage"], base_m),
         {"name": "주담대 가산금리", "unit": "%p", "freq": "M", "source": "한국은행 ECOS (계산)"},
         ["kr_mortgage", "kr_base_rate_long"])

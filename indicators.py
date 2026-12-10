@@ -12,6 +12,8 @@ FULL_START = date(1960, 1, 1)
 FX_LONG_START = date(1986, 1, 1)
 # 주담대 금리·가산금리는 이 날짜부터 (ECOS 주담대 금리는 실제로 2001.09부터 있음).
 MORTGAGE_START = date(2001, 1, 1)
+# 경제성장률·기준금리·물가 장기 차트는 이 날짜부터.
+GROWTH_START = date(2000, 1, 1)
 
 # source: "ecos" | "fred" | "yahoo"
 # freq: D(일) / M(월) / Q(분기)
@@ -46,9 +48,13 @@ RAW = {
     # 전세자금대출 금리(예금은행 신규취급액, 2015.01~): 부동산 탭 전월세전환율 차트
     "kr_jeonse_loan": ecos("121Y006", "M", "BECBLA03041", start=date(2015, 1, 1),
                            name="전세자금대출 금리(신규)", unit="%"),
-    # 가산금리 계산용 기준금리(일별, 2001~). 화면의 기준금리 카드·차트는 위 kr_base_rate(2020~)를 쓴다.
-    "kr_base_rate_long": ecos("722Y001", "D", "0101000", start=MORTGAGE_START,
+    # 가산금리·성장률 차트용 기준금리(일별, 2000~). 화면의 기준금리 카드·차트는 위 kr_base_rate(2020~)를 쓴다.
+    "kr_base_rate_long": ecos("722Y001", "D", "0101000", start=GROWTH_START,
                               name="한국은행 기준금리", unit="%"),
+
+    # ── 경제성장률·물가 (2000~): 실질 GDP 성장률(원계열, 전년동기비, 분기), 소비자물가지수(전년동월비 계산용으로 1999부터)
+    "kr_gdp_yoy": ecos("200Y102", "Q", "10211", start=GROWTH_START, name="실질 GDP 성장률(전년동기비)", unit="%"),
+    "kr_cpi": ecos("901Y009", "M", "0", start=date(1999, 1, 1), name="소비자물가지수", unit="지수"),
 
     # ── 통화량 (평잔, 단위 십억원, 2003.10~)
     # 2026.1 개편: 신 M2는 수익증권 제외. 구 M2(수익증권 포함)는 같은 표의 [참고] 항목으로 병행 공표.
@@ -81,6 +87,9 @@ RAW = {
     "us_fed_upper": fred("DFEDTARU", "D", name="미국 기준금리(상단)", unit="%"),
     "us_fed_lower": fred("DFEDTARL", "D", name="미국 기준금리(하단)", unit="%"),
     "us_ust10": fred("DGS10", "D", name="미국채 10년", unit="%"),
+    # 성장률·금리·물가 장기 차트용 미국 기준금리: 2008.12.15까지는 단일 목표치(DFEDTAR), 그 뒤는 목표범위 상단
+    "us_fed_target_old": fred("DFEDTAR", "D", start=GROWTH_START, name="미국 기준금리(2008년까지 목표치)", unit="%"),
+    "us_fed_upper_long": fred("DFEDTARU", "D", start=date(2008, 12, 1), name="미국 기준금리(상단, 2008.12~)", unit="%"),
     # ── 미국 통화량 (FRED, 십억 달러, 1959~). 한국과 같은 기준: YoY는 원계열(NS), MoM은 계절조정(SL)
     "us_m1_nsa": fred("M1NS", "M", full=True, name="미국 M1 원계열", unit="십억달러"),
     "us_m1_sa": fred("M1SL", "M", full=True, name="미국 M1 계절조정", unit="십억달러"),
