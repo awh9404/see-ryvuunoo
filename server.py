@@ -16,6 +16,7 @@ import kapt
 import kb
 import molit
 import permits
+import recent
 import school
 
 ROOT = Path(__file__).resolve().parent
@@ -92,6 +93,16 @@ class Handler(BaseHTTPRequestHandler):
                                                  "errors": ["아직 받은 학교 자료가 없습니다 (받는 중)"]}
             self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
                        "application/json; charset=utf-8")
+            return
+
+        if url.path == "/api/recent":
+            # 최근 통계: 저장된 자료(경제지표 캐시·KB 캐시)의 기준월을 cache/recent.json과 비교해 받은 시각을 기록
+            try:
+                data = recent.refresh_local(dataset.get(load_config()), kb.load_cache())
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                data = recent.load_cache() or {"items": {}}
+            self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
             return
 
         if url.path == "/api/ipju":

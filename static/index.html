@@ -14,6 +14,7 @@
 <script src="realestate.js" defer></script>
 <script src="supply.js" defer></script>
 <script src="school.js" defer></script>
+<script src="recent.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -29,6 +30,27 @@
     <button id="refresh" type="button">지금 새로고침</button>
   </div>
 </header>
+
+<section id="recent" class="recent" aria-label="최근 통계" hidden>
+  <div class="recent-card">
+    <div class="recent-head">
+      <span class="recent-label">새로 들어온 통계</span>
+      <button type="button" class="recent-toggle" id="recent-toggle" aria-expanded="false" aria-controls="recent-full">전체 보기 ▾</button>
+    </div>
+    <ul class="recent-list" id="recent-list"></ul>
+  </div>
+  <div class="recent-full" id="recent-full" hidden>
+    <div class="sched-scroll"><table class="sched-t recent-t" id="recent-table">
+      <thead><tr>
+        <th data-k="name" aria-sort="none">통계 <i>↕</i></th>
+        <th data-k="seen_at" aria-sort="descending">새 자료 받은 시각 <i>▼</i></th>
+        <th data-k="period" aria-sort="none">기준 <i>↕</i></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="recent-note">사이트가 자료를 받는 때(매일 07시·18시)에 새 기준월이 처음 보인 시각입니다. 매일 바뀌는 환율·금리와 거래량·인허가처럼 계속 쌓이는 자료는 뺐습니다.</p>
+  </div>
+</section>
 
 <main id="tab-economy" role="tabpanel" aria-labelledby="tab-btn-economy">
   <div class="re-subtabs eco-subtabs" id="eco-subtabs" role="tablist" aria-label="나라 선택">

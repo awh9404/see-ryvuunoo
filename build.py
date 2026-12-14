@@ -18,6 +18,7 @@ import dataset
 import kb
 import molit
 import permits
+import recent
 import school
 
 ROOT = Path(__file__).resolve().parent
@@ -71,7 +72,7 @@ def main() -> int:
     shutil.copytree(ROOT / "static", OUT)
     index = (OUT / "index.html").read_text(encoding="utf-8")
     index = index.replace('<script src="app.js" defer></script>',
-                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json"; window.STATIC_SCHOOL_URL = "school.json";</script>\n'
+                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json"; window.STATIC_SCHOOL_URL = "school.json"; window.STATIC_RECENT_URL = "recent.json";</script>\n'
                           '<script src="app.js" defer></script>', 1)
     (OUT / "index.html").write_text(index, encoding="utf-8")
     (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
@@ -127,6 +128,23 @@ def main() -> int:
             print("학군 자료가 아직 없습니다 (school.yml이 받는 중)")
     except Exception as e:  # noqa: BLE001
         print(f"[학군 실패] 학군 화면 자료를 만들지 못했습니다 ({type(e).__name__}). 다른 탭은 그대로 배포합니다.")
+    # 최근 통계: 지난번 사이트의 recent.json과 기준월을 비교해 '새 자료 받은 시각'을 기록한다. 실패해도 배포는 그대로.
+    try:
+        prev_recent = None
+        recent_url = os.environ.get("PREV_RECENT_URL")
+        if recent_url:
+            try:
+                with urllib.request.urlopen(recent_url, timeout=60) as r:
+                    prev_recent = json.loads(r.read().decode("utf-8"))
+            except Exception as e:  # noqa: BLE001
+                print(f"이전 recent.json 없음({e})")
+        else:
+            prev_recent = recent.load_cache()
+        rec = recent.update(prev_recent, recent.latest_periods(out, kb_out), recent.now_str())
+        (OUT / "recent.json").write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        print(f"최근 통계: {len(rec['items'])}개")
+    except Exception as e:  # noqa: BLE001
+        print(f"[최근 통계 실패] {type(e).__name__}: {e}. 다른 화면은 그대로 배포합니다.")
     print(f"완료: {OUT} (지표 {len(out['series'])}개, 갱신 {out['updated_at']})")
     return 0
 

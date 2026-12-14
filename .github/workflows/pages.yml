@@ -42,6 +42,7 @@ jobs:
           KOSIS_API_KEY: ${{ secrets.KOSIS_API_KEY }}
           PREV_CACHE_URL: ${{ steps.pages.outputs.base_url }}/cache.json
           PREV_KB_URL: ${{ steps.pages.outputs.base_url }}/kb.json
+          PREV_RECENT_URL: ${{ steps.pages.outputs.base_url }}/recent.json
         run: python -u build.py   # -u: 진행 상황을 바로바로 기록
       - uses: actions/upload-pages-artifact@v3
         with:
