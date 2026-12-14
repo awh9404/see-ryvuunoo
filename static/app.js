@@ -164,10 +164,18 @@ function baseOptions({ freq = "M", y1 = false, yUnit = "", y1Unit = "" } = {}) {
                           filter: (item, data) => !data.datasets[item.datasetIndex].hideLegend } },
       tooltip: { cornerRadius: 10, padding: 10, usePointStyle: true, boxPadding: 4,
         callbacks: {
-          title: (items) => items.length ? fmtDate(items[0].raw.x, freq) : "",
+          // 선마다 마지막 발표 달이 달라서, 맨 위 날짜는 가리킨 점들 중 가장 최근 날짜로 한다
+          beforeTitle: (items) => { if (items.length) items[0].chart.$tipX = items.map((i) => i.raw.x).sort().at(-1); },
+          title: (items) => items.length ? fmtDate(items[0].chart.$tipX, freq) : "",
           // labelNote: 값 뒤에 붙일 설명 (예: 분기 자료의 "(2026년 1분기)")
           // valueFmt: 선마다 값 표시 방식을 바꿀 때 (예: 월세거래비율은 소수점 없이)
-          label: (it) => `${it.dataset.label}: ${it.dataset.valueFmt ? it.dataset.valueFmt(it.parsed.y) : fmt(it.parsed.y, it.dataset.unit)}${it.dataset.labelNote ? it.dataset.labelNote(it.raw.x) : ""}`,
+          // labelNote가 없는 선은, 맨 위 날짜와 다른 시점의 값이면 그 날짜를 뒤에 붙인다 (예: 아직 이번 달 발표 전인 선)
+          label: (it) => {
+            const own = fmtDate(it.raw.x, freq);
+            const note = it.dataset.labelNote ? it.dataset.labelNote(it.raw.x)
+              : own !== fmtDate(it.chart.$tipX || it.raw.x, freq) ? ` (${own})` : "";
+            return `${it.dataset.label}: ${it.dataset.valueFmt ? it.dataset.valueFmt(it.parsed.y) : fmt(it.parsed.y, it.dataset.unit)}${note}`;
+          },
         },
       },
     },
