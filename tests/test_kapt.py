@@ -219,5 +219,19 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("N", s["info"])
 
 
+class MirrorTest(unittest.TestCase):
+    def st(self, n):
+        return {"version": kapt.VERSION, "codes": {}, "info": {str(i): {} for i in range(n)}, "fail": {}}
+
+    def test_newer_only_when_not_behind(self):
+        self.assertTrue(kapt.newer(self.st(5), self.st(5)))
+        self.assertTrue(kapt.newer(self.st(6), self.st(5)))
+        self.assertFalse(kapt.newer(self.st(4), self.st(5)))      # 내 PC가 더 많이 받았으면 그대로
+        self.assertTrue(kapt.newer(self.st(1), None))             # 내 PC에 없으면 GitHub 것
+        self.assertFalse(kapt.newer(None, self.st(1)))            # 못 받았으면 그대로
+        self.assertFalse(kapt.newer({**self.st(9), "version": kapt.VERSION + 1}, self.st(1)))   # 형식이 다르면
+        self.assertFalse(kapt.newer({"version": kapt.VERSION, "info": []}, None))
+
+
 if __name__ == "__main__":
     unittest.main()

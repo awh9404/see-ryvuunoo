@@ -95,7 +95,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if url.path == "/api/ipju":
-            # 입주물량: K-apt 단지 받기는 따로(kapt.py) 돌고, 여기서는 받은 만큼 화면용으로만 바꾼다
+            # 입주물량: K-apt 단지 받기는 GitHub(kapt.yml)가 하고, 여기서는 복사해 온 것을 화면용으로만 바꾼다
+            kapt.refresh_in_background(float(load_config().get("cache_hours", 6)))
             st = kapt.load_cache()
             data = kapt.output(st) if st else {"series": {}, "errors": ["아직 받은 K-apt 단지 자료가 없습니다"]}
             self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),

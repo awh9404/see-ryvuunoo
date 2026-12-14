@@ -1,0 +1,56 @@
+# 공동주택관리정보(K-apt) 단지 정보를 매일 받아 시·군·구별 입주물량을 센다.
+# - 단지 정보 API는 하루 5,000번까지라, 한도에 닿을 때까지 받고 다음 날 남은 단지부터 이어 받는다.
+# - 전국을 다 받은 뒤에도 매일 새 단지만 받는다 (단지 목록은 7일마다 다시 받음).
+# - 받은 결과(kapt_state.json)는 kapt-data 브랜치에 저장한다. 내 PC 서버는 여기서 가져간다.
+#   (2026-12-14 전까지는 내 PC의 윈도우 예약 작업이 받았다 — PC를 끄면 못 받아서 옮김)
+name: 입주물량 받기
+
+on:
+  schedule:
+    - cron: "10 15 * * *"   # 매일 00:10 (한국시간) — 하루 한도가 자정에 새로 생김
+  workflow_dispatch:         # Actions 탭에서 수동 실행
+
+permissions:
+  contents: write            # kapt-data 브랜치에 결과 저장
+
+concurrency:
+  group: kapt
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      TZ: Asia/Seoul
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 지난번까지 받은 것 가져오기
+        run: |
+          mkdir -p cache
+          if git fetch --depth=1 origin kapt-data; then
+            git show FETCH_HEAD:kapt_state.json > cache/kapt.json
+          else
+            echo "처음 실행: 저장된 자료 없음"
+          fi
+      - name: 단지 정보 받기 (최대 2시간 50분)
+        env:
+          DATAGOKR_TRADE_KEY: ${{ secrets.DATAGOKR_TRADE_KEY }}
+          KAPT_DEADLINE_S: "10200"
+        run: python -u kapt.py
+      - name: 결과를 kapt-data 브랜치에 저장
+        if: always() && hashFiles('cache/kapt.json') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp cache/kapt.json "$RUNNER_TEMP/out/kapt_state.json"
+          cd "$RUNNER_TEMP/out"
+          git init -q -b kapt-data
+          git add kapt_state.json
+          git -c user.name="github-actions[bot]" -c user.email="41898283+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "입주물량 자료 갱신"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" kapt-data

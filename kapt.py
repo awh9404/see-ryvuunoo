@@ -13,10 +13,14 @@
 
 단지 정보 API는 하루 5,000번까지라 처음 전국을 받는 데 며칠 걸린다.
 받은 단지는 cache/kapt.json에 남기고, 다음에는 아직 안 받은 단지만 이어서 받는다.
+
+2026-12-14부터 받기는 GitHub Actions(kapt.yml, 매일 00:10)가 맡는다 (PC를 꺼 두면 못 받아서 옮김).
+결과는 kapt-data 브랜치에 저장되고, 내 PC 서버는 거기서 복사만 해 온다 (mirror).
 """
 from __future__ import annotations
 
 import json
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -26,6 +30,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "kapt.json"
+# GitHub Actions(kapt.yml)가 매일 받아 두는 곳. 내 PC 서버는 여기서 복사만 해 온다 (하루 한도를 같이 쓰지 않게)
+STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/kapt-data/kapt_state.json"
 LIST_URL = "https://apis.data.go.kr/1613000/AptListService4/getTotalAptList4"
 INFO_URL = "https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5"
 VERSION = 1
@@ -364,14 +370,55 @@ def save_cache(state: dict) -> None:
     tmp.replace(CACHE)
 
 
+# ── 내 PC 서버용: GitHub에 쌓인 상태를 복사해 온다 ────────────────────────
+_running = threading.Event()
+
+
+def newer(remote: dict | None, local: dict | None) -> bool:
+    """GitHub 상태로 바꿔도 되나: 형식이 맞고, 받은 단지가 내 PC보다 적지 않을 때만 (뒤로 가지 않게)."""
+    if not remote or remote.get("version") != VERSION or not isinstance(remote.get("info"), dict):
+        return False
+    return len(remote["info"]) >= len((local or {}).get("info") or {})
+
+
+def mirror() -> dict | None:
+    """GitHub(kapt-data 브랜치)의 입주물량 상태. 실패하면 None."""
+    try:
+        with urllib.request.urlopen(STATE_URL, timeout=60) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def refresh_in_background(hours: float = 6) -> None:
+    """오래됐으면 뒤에서 GitHub 상태를 복사해 온다 (화면은 기다리지 않게). 내 PC는 API를 직접 부르지 않는다."""
+    st = load_cache()
+    if (st and st.get("checked_at") and time.time() - st["checked_at"] < hours * 3600) or _running.is_set():
+        return
+    _running.set()
+
+    def run():
+        try:
+            local = load_cache()
+            remote = mirror()
+            s = remote if newer(remote, local) else local
+            if s:
+                s["checked_at"] = time.time()
+                save_cache(s)
+        finally:
+            _running.clear()
+    threading.Thread(target=run, daemon=True).start()
+
+
 if __name__ == "__main__":
-    # 키: 환경변수 DATAGOKR_TRADE_KEY → 없으면 config.json
+    # 직접 실행: GitHub Actions(kapt.yml)가 매일, 또는 내 PC에서 (python kapt.py)
+    # 키: 환경변수 DATAGOKR_TRADE_KEY → 없으면 config.json. KAPT_DEADLINE_S: 이 시간(초)이 지나면 저장하고 멈춤
     import os
     key = os.environ.get("DATAGOKR_TRADE_KEY")
     if not key:
         key = json.loads((ROOT / "config.json").read_text(encoding="utf-8")).get("datagokr_trade_key", "")
     if not key:
         raise SystemExit("data.go.kr 키가 없습니다")
-    s = update(key, load_cache(), save=save_cache,
+    s = update(key, load_cache(), save=save_cache, deadline_s=float(os.environ.get("KAPT_DEADLINE_S", 6 * 3600)),
                log=lambda m: print(f"[{datetime.now():%H:%M:%S}] {m}", flush=True))
     print(json.dumps(progress(s), ensure_ascii=False))
