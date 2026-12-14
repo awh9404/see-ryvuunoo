@@ -20,7 +20,7 @@ concurrency:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 355
     env:
       TZ: Asia/Seoul
     steps:
@@ -36,10 +36,10 @@ jobs:
           else
             echo "처음 실행: 저장된 자료 없음"
           fi
-      - name: 단지 정보 받기 (최대 2시간 50분)
+      - name: 단지 정보 받기 (최대 5시간 40분)
         env:
           DATAGOKR_TRADE_KEY: ${{ secrets.DATAGOKR_TRADE_KEY }}
-          KAPT_DEADLINE_S: "10200"
+          KAPT_DEADLINE_S: "20400"
         run: python -u kapt.py
       - name: 결과를 kapt-data 브랜치에 저장
         if: always() && hashFiles('cache/kapt.json') != ''
