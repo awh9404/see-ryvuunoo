@@ -322,7 +322,7 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
   white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; width: 1%; }
 .grd-t th:first-child { position: sticky; left: 0; }
 .grd-t small { color: var(--muted); font-weight: 400; }
-.grd-d { cursor: default; }
+.grd-d { cursor: default; white-space: nowrap; }
 .grd-few td, .grd-few th { color: var(--muted); }
 .grd-s { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .grd-s th, .grd-s td { border: 1px solid var(--rule); padding: 6px 8px; text-align: center; white-space: nowrap; }

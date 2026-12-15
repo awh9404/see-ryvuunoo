@@ -57,7 +57,11 @@ class DongTest(unittest.TestCase):
         v = grade.dong_values(months, TODAY)
         self.assertEqual((v["신축동"][0], v["구축동"][0]), (4200, 3100))
 
-    def test_other_sizes_only_when_84_is_short(self):
+    def test_bigger_than_84_counts(self):   # 둔산동처럼 대장 아파트가 큰 평수인 동네
+        months = {"202611": {"가동": deals(*[1800] * 12) + deals(*[3500] * 3, area=134)}}
+        self.assertEqual(grade.dong_values(months, TODAY), {"가동": [3500, 15, 12]})
+
+    def test_smaller_sizes_only_when_84_is_short(self):
         months = {"202611": {"가동": deals(*[2000] * 5) + deals(*[9000] * 9, area=59),       # 84㎡가 충분하면 84㎡만
                              "나동": deals(*[2000] * 2) + deals(*[3000] * 9, area=59),       # 부족하면 모든 평수 (끝에 1)
                              "다동": deals(*[2000] * 2) + deals(3000, area=59)}}

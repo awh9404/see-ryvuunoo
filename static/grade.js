@@ -1,7 +1,7 @@
 "use strict";
 /* 부동산 탭 > 급지
    위: 아파트 구성 표 (구·군마다 전세가율·아파트 수·평균 연식·노후도·평형 분포, stock.py output)
-   아래: 급지표 — 동마다 '84㎡ 거래 중 비싼 쪽 20%의 가운데 평당가'(보정 없는 실제 가격)를 100만 원 구간 줄에 넣은 표.
+   아래: 급지표 — 동마다 '84㎡ 이상 거래 중 비싼 쪽 20%의 가운데 평당가'(보정 없는 실제 가격)를 100만 원 구간 줄에 넣은 표.
    줄 = 평당가(옆에 84㎡ 가격), 칸 = 고른 지역의 바로 아래 지역, 칸 안 = 동 이름 (비싼 것부터).
    자료: /api/grade (grade.py output). realestate.js(re, reRegion, reTitle, reName, esc)를 함께 쓴다. */
 
@@ -30,7 +30,7 @@ function grdColumns(key) {
   return list.length ? list : [reRegion(key)];
 }
 
-// 칸 순서용 지역 값: 동 평당가를 84㎡ 거래 건수로 가중 평균
+// 칸 순서용 지역 값: 동 평당가를 거래 건수로 가중 평균
 function grdMean(dongs) {
   let sum = 0, n = 0;
   for (const d of dongs) if (d.pp != null) { sum += d.pp * d.n; n += d.n; }
@@ -132,8 +132,8 @@ function grdRender(key) {
   const top = Math.max(...priced.map(step)), bottom = Math.min(...priced.map(step));
   const tag = (d) => {
     const t = d.pp == null ? `거래 ${d.n}건 (최근 24개월, 모든 평수)`
-      : d.alt ? `평당 ${d.pp.toLocaleString("ko-KR")}만 원 · 84㎡로 치면 ${grdEok(d.pp)} · 모든 평수 거래 ${d.n.toLocaleString("ko-KR")}건 (최근 ${d.months}개월) · 84㎡ 거래가 부족한 동`
-      : `평당 ${d.pp.toLocaleString("ko-KR")}만 원 · 84㎡ ${grdEok(d.pp)} · 84㎡ 거래 ${d.n.toLocaleString("ko-KR")}건 (최근 ${d.months}개월)`;
+      : d.alt ? `평당 ${d.pp.toLocaleString("ko-KR")}만 원 · 84㎡로 치면 ${grdEok(d.pp)} · 모든 평수 거래 ${d.n.toLocaleString("ko-KR")}건 (최근 ${d.months}개월) · 84㎡ 이상 거래가 부족한 동`
+      : `평당 ${d.pp.toLocaleString("ko-KR")}만 원 · 84㎡로 치면 ${grdEok(d.pp)} · 84㎡ 이상 거래 ${d.n.toLocaleString("ko-KR")}건 (최근 ${d.months}개월)`;
     return `<span class="grd-d" title="${esc(`${d.name}: ${t}`)}">${esc(d.name)}${d.alt ? "*" : ""}</span>`;
   };
   const row = (head, pick, attr = "") => `<tr${attr}><th scope="row">${head}</th>` +
@@ -151,8 +151,8 @@ function grdRender(key) {
     cols.map((c) => `<th scope="col">${esc(c.name)}</th>`).join("") + `</tr></thead><tbody>${body}</tbody></table>`;
   box.hidden = false;
   sub.textContent = "급지표는 위로 갈수록 비싼 동네입니다 · 평당가 단위 만 원 · 동 이름에 마우스를 올리면 자세한 값이 나옵니다";
-  note.textContent = "그 동네에서 비싸게 팔리는 84㎡가 얼마인지로 나눈 표입니다. 최근 12개월 84㎡(전용 80~85㎡) 아파트 매매 중 비싼 쪽 20%의 가운데 값이고, 보정하지 않은 실제 거래 가격입니다." +
-    " 새 아파트가 들어온 동은 높게 나올 수 있습니다. 평당가는 공급면적(84㎡ = 34평) 기준입니다. 12개월에 84㎡ 거래가 5건 미만이면 24개월로 늘려 봅니다." +
+  note.textContent = "그 동네에서 비싸게 팔리는 아파트가 얼마인지로 나눈 표입니다. 최근 12개월 84㎡ 이상(전용 80㎡ 이상) 아파트 매매 중 평당가가 비싼 쪽 20%의 가운데 값이고, 연식은 보정하지 않았습니다." +
+    " 새 아파트가 들어온 동은 높게 나올 수 있습니다. 평당가는 공급면적 기준이고, 괄호 안은 84㎡(34평)로 바꾼 가격입니다. 12개월에 84㎡ 이상 거래가 5건 미만이면 24개월로 늘려 봅니다." +
     " 그래도 모자란 동은 모든 평수로 계산해 이름 뒤에 *를 붙였고, 모든 평수로도 5건 미만이면 '자료 부족'에 넣었습니다. 출처: 국토교통부 실거래가" +
     (GRD.data.updated_at ? ` (${GRD.data.updated_at} 받음)` : "") + "." +
     (missing.length ? ` 아직 받지 않은 곳: ${missing.join(", ")}.` : "");

@@ -1,8 +1,9 @@
-"""동 단위 급지표: 국토교통부 아파트 매매 실거래가로 동마다 '84㎡ 중 비싼 쪽 아파트가 얼마인지'를 구한다.
+"""동 단위 급지표: 국토교통부 아파트 매매 실거래가로 동마다 '84㎡ 이상 중 비싼 쪽 아파트가 얼마인지'를 구한다.
 
 사용자가 정한 것 (2026-12-15): 보정하지 않은 실제 가격을 쓴다 ("지금 가격이 그냥 그 가격 아닐까").
-  · 최근 12개월 84㎡ 거래만 보고, 비싼 쪽 20%의 가운데 값을 그 동의 값으로 쓴다 (5건 미만이면 24개월)
-  · 84㎡ 거래가 그래도 5건 미만인 동만 모든 평수로 채우고 화면에 * 를 붙인다. 그것도 부족하면 '자료 부족'
+  · 최근 12개월 84㎡ 이상 거래만 보고, 비싼 쪽 20%의 가운데 값(평당가)을 그 동의 값으로 쓴다 (5건 미만이면 24개월)
+    84㎡만 보면 대전 둔산동처럼 대장 아파트가 큰 평수인 동네가 낮게 나와서 '이상'으로 넓혔다
+  · 84㎡ 이상 거래가 그래도 5건 미만인 동만 모든 평수로 채우고 화면에 * 를 붙인다. 그것도 부족하면 '자료 부족'
 연식 보정(1년 4% 등)은 해 봤다가 뺐다 — 서울·분당·인천처럼 오래돼도 안 깎이는 곳마다 예외가 필요했다.
 
 거래량(molit.py)과 같은 API를 쓰지만 상태 파일은 따로 둔다 (cache/grade.json) — 내 PC의 molit.json은
@@ -33,7 +34,8 @@ TOP, TOP_MIN = 0.2, 3        # 비싼 쪽 20%, 적어도 3건 (비싼 거래 하
 MONTHS, MIN_DEALS = (12, 24), 5
 SUPPLY = 1.33                # 공급면적 ÷ 전용면적 (84㎡ ≈ 34평)
 PYEONG = 3.3058
-AREA = (80, 85)              # 전용 80~85㎡ = 흔히 말하는 84㎡(34평)
+AREA = (80, 85)              # 전용 80~85㎡ = 흔히 말하는 84㎡(34평). 이 크기는 단지 이름도 저장한다
+MIN_AREA = AREA[0]           # 급지 값에 쓰는 크기: 84㎡ 이상
 PASSES = 4                   # 서버가 자주 끊기는 날에도 빠진 칸이 없게 실패한 칸만 다시 도는 횟수
 RECENT_MONTHS, RECENT_DAYS = 3, 7   # 최근 3개월은 신고가 더 들어오므로 7일마다 다시 받는다
 
@@ -63,14 +65,14 @@ def deal_of(item) -> tuple[str, list] | None:
 
 def dong_values(months: dict[str, dict], today: date) -> dict[str, list]:
     """한 시군구의 {연월: {동: [거래(deal_of), ...]}} → {동: [비싼 쪽 평당가 또는 None, 건수, 개월]}.
-    84㎡ 거래가 부족해 모든 평수로 채운 동은 끝에 1이 붙는다: [평당가, 건수, 개월, 1]."""
+    84㎡ 이상 거래가 부족해 모든 평수로 채운 동은 끝에 1이 붙는다: [평당가, 건수, 개월, 1]."""
     now = today.strftime("%Y%m")
     out = {}
     for d in sorted({d for m in months.values() for d in m}):
-        for lo, hi, mark in ((*AREA, []), (0, 9999, [1])):
+        for lo, mark in ((MIN_AREA, []), (0, [1])):
             for n in MONTHS:
                 first = molit._ym_add(now, 1 - n)
-                xs = [x[0] for ym, m in months.items() if first <= ym <= now for x in m.get(d, []) if lo <= x[2] <= hi]
+                xs = [x[0] for ym, m in months.items() if first <= ym <= now for x in m.get(d, []) if x[2] >= lo]
                 if len(xs) >= MIN_DEALS:
                     break
             if len(xs) >= MIN_DEALS:
@@ -95,7 +97,7 @@ def output(state: dict | None, today: date | None = None) -> dict:
             pending.append(path)
             continue
         for d, v in dong_values(months, today).items():
-            # 제주처럼 두 시가 한 경로로 합쳐지는 곳에서 같은 동 이름이 겹치면 84㎡로 낸 값, 그다음 거래가 많은 쪽을 쓴다
+            # 제주처럼 두 시가 한 경로로 합쳐지는 곳에서 같은 동 이름이 겹치면 84㎡ 이상으로 낸 값, 그다음 거래가 많은 쪽을 쓴다
             rank = lambda x: (x[0] is not None, len(x) == 3, x[1])  # noqa: E731
             old = regions.setdefault(path, {}).get(d)
             if not old or rank(v) > rank(old):
