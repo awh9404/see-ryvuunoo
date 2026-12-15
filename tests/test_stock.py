@@ -23,10 +23,11 @@ class OutputTest(unittest.TestCase):
         apts = {"codes": listed, "info": {**info, "h": {"use": "20010101", "kind": "아파트"}}}
         out = stock.output(apts, TODAY, plan={"27260": 2})
         self.assertEqual(out, {"대구광역시/수성구": {"n": 4, "age": 10 + 11 + 31 + 25, "ages": [1, 1, 1, 1], "plan": 2,
-                                                "area": [10, 20, 5, 5], "noarea": 1, "wait": 1, "left": 1}})
+                                                "area": [10, 20, 5, 5], "noarea": 1, "wait": 1, "left": 1},
+                               "서울특별시/종로구": {"n": 0, "age": 0, "ages": [0] * 4, "plan": 0, "area": [0] * 4, "noarea": 0, "wait": 0, "left": 1}})
 
     def test_nothing_received(self):
-        self.assertEqual(stock.output({"codes": {"a": "2726010100"}, "info": {}}, TODAY, plan={}), {})
+        self.assertEqual(stock.output(None, TODAY, plan={}), {})
 
     def test_presale_skips_rental_and_past(self):
         p = stock.presale(TODAY, {"27110": "대구광역시 중구", "27260": "대구광역시 수성구"})

@@ -1,7 +1,7 @@
 "use strict";
 /* 부동산 탭 > 급지
    위: 아파트 구성 표 (구·군마다 전세가율·아파트 수·평균 연식·노후도·평형 분포, stock.py output)
-   아래: 급지표 — 동마다 '10년차로 연식을 맞춘 평당가'를 100만 원 구간 줄에 넣은 표.
+   아래: 급지표 — 동마다 '84㎡ 거래 중 비싼 쪽 20%의 가운데 평당가'(보정 없는 실제 가격)를 100만 원 구간 줄에 넣은 표.
    줄 = 평당가(옆에 84㎡ 가격), 칸 = 고른 지역의 바로 아래 지역, 칸 안 = 동 이름 (비싼 것부터).
    자료: /api/grade (grade.py output). realestate.js(re, reRegion, reTitle, reName, esc)를 함께 쓴다. */
 
@@ -30,7 +30,7 @@ function grdColumns(key) {
   return list.length ? list : [reRegion(key)];
 }
 
-// 칸 순서용 지역 값: 동 평당가를 거래 건수로 가중 평균 (연식을 맞춘 값이라 신축 많은 구가 앞으로 오지 않는다)
+// 칸 순서용 지역 값: 동 평당가를 84㎡ 거래 건수로 가중 평균
 function grdMean(dongs) {
   let sum = 0, n = 0;
   for (const d of dongs) if (d.pp != null) { sum += d.pp * d.n; n += d.n; }
@@ -41,6 +41,7 @@ function grdMean(dongs) {
 const GRD_AREA = [["소형", "25평 이하", "전용 60㎡ 이하"], ["중소형", "26~34평", "전용 60~85㎡"],
   ["중형", "35~54평", "전용 85~135㎡"], ["대형", "55평 이상", "전용 135㎡ 초과"]];
 const GRD_AREA_MIN = 0.9;   // 평형 정보를 이만큼은 받아야 비율을 보여준다 (일부만으로 낸 비율은 틀리므로)
+const GRD_APT_MIN = 0.7;    // 단지 정보를 이만큼은 받아야 아파트 수·연식을 보여준다
 const GRD_AGE = ["분양권", "10년 이하", "11~20년", "21~30년", "30년 초과"];
 
 // 고른 지역 아래 시·군·구의 건수를 모두 더한다 (구가 있는 시도 한 줄로)
@@ -51,7 +52,7 @@ function grdStockOf(key) {
     for (const k of ["n", "age", "plan", "noarea", "wait", "left"]) sum[k] += d[k];
     for (const k of ["ages", "area"]) d[k].forEach((v, i) => { sum[k][i] += v; });
   }
-  return sum.n ? sum : null;
+  return sum.n + sum.left ? sum : null;
 }
 
 // KB 전세가율 최신 달 [값, 'YYYY-MM-01']. 없으면 null
@@ -78,6 +79,10 @@ function grdStock(regions) {
     GRD_AREA.map(([a, b, c]) => `<th scope="col" title="${c}">${a}<br><small>(${b})</small></th>`).join("") + "</tr></thead><tbody>" +
     rows.map(({ r, d, ratio }) => {
       const all = d.n + d.plan, hh = sum(d.area);
+      if (!d.n || d.n / (d.n + d.left) < GRD_APT_MIN) {
+        return `<tr><th scope="row">${esc(reName(r))}</th><td>${ratio ? Math.round(ratio[0]) + "%" : "-"}</td>` +
+          `<td colspan="11" class="grd-wait">단지 정보 받는 중 (${d.n.toLocaleString("ko-KR")} / ${(d.n + d.left).toLocaleString("ko-KR")}곳)</td></tr>`;
+      }
       return `<tr><th scope="row">${esc(reName(r))}</th><td>${ratio ? Math.round(ratio[0]) + "%" : "-"}</td>` +
         `<td title="완공 ${d.n}곳 + 분양권 ${d.plan}곳">${all.toLocaleString("ko-KR")}</td><td>${Math.round(d.age / d.n)}년</td>` +
         [d.plan, ...d.ages].map((v) => cell(v, all, "#e0525e", "곳")).join("") +
@@ -93,6 +98,9 @@ function grdStock(regions) {
     (left ? ` 아직 받지 못한 단지 ${left.toLocaleString("ko-KR")}곳은 빠져 있습니다.` : "");
 }
 
+// 2026년 인천 개편으로 없어진 구 → 새 구 (실거래·단지 자료는 새 구로만 나온다)
+const GRD_OLD = { "인천광역시/중구": "제물포구·영종구", "인천광역시/동구": "제물포구", "인천광역시/서구": "서해구·검단구" };
+
 const grdEok = (pp) => (pp * GRD_PY / 10000).toFixed(1) + "억";
 
 function grdRender(key) {
@@ -102,12 +110,15 @@ function grdRender(key) {
   const stop = (msg) => { box.hidden = true; sub.textContent = msg; note.textContent = ""; };
   if (!GRD.data) return stop(GRD.failed ? "급지 자료를 불러오지 못했습니다." : "급지 자료를 불러오는 중…");
 
+  if (GRD_OLD[key]) return stop(`2026년에 ${GRD_OLD[key]}로 바뀐 곳입니다. 왼쪽 목록에서 새 구를 골라 주세요.`);
+
   const missing = [], cols = [];
   for (const r of grdColumns(key)) {
+    if (GRD_OLD[r.key]) continue;
     const p = grdPath(r.key), dongs = [];
     for (const [path, list] of Object.entries(GRD.data.regions)) {
       if (path !== p && !path.startsWith(p + "/")) continue;
-      for (const [name, [pp, n, months]] of Object.entries(list)) dongs.push({ name, pp, n, months });
+      for (const [name, [pp, n, months, alt]] of Object.entries(list)) dongs.push({ name, pp, n, months, alt });
     }
     if (dongs.length) cols.push({ r, name: reName(r), dongs: dongs.sort((a, b) => b.pp - a.pp) });
     else missing.push(reName(r));
@@ -120,14 +131,15 @@ function grdRender(key) {
   if (!priced.length) return stop("거래가 너무 적어 급지를 나눌 수 없습니다.");
   const top = Math.max(...priced.map(step)), bottom = Math.min(...priced.map(step));
   const tag = (d) => {
-    const t = d.pp == null ? `거래 ${d.n}건 (최근 24개월)`
-      : `평당 ${d.pp.toLocaleString("ko-KR")}만 원 · 84㎡ ${grdEok(d.pp)} · 거래 ${d.n.toLocaleString("ko-KR")}건 (최근 ${d.months}개월)`;
-    return `<span class="grd-d" title="${esc(`${d.name}: ${t}`)}">${esc(d.name)}</span>`;
+    const t = d.pp == null ? `거래 ${d.n}건 (최근 24개월, 모든 평수)`
+      : d.alt ? `평당 ${d.pp.toLocaleString("ko-KR")}만 원 · 84㎡로 치면 ${grdEok(d.pp)} · 모든 평수 거래 ${d.n.toLocaleString("ko-KR")}건 (최근 ${d.months}개월) · 84㎡ 거래가 부족한 동`
+      : `평당 ${d.pp.toLocaleString("ko-KR")}만 원 · 84㎡ ${grdEok(d.pp)} · 84㎡ 거래 ${d.n.toLocaleString("ko-KR")}건 (최근 ${d.months}개월)`;
+    return `<span class="grd-d" title="${esc(`${d.name}: ${t}`)}">${esc(d.name)}${d.alt ? "*" : ""}</span>`;
   };
   const row = (head, pick, attr = "") => `<tr${attr}><th scope="row">${head}</th>` +
     cols.map((c) => `<td>${c.dongs.filter(pick).map(tag).join(", ")}</td>`).join("") + "</tr>";
   let body = "";
-  for (let s = top; s >= bottom; s -= GRD_STEP) {
+  for (const s of [...new Set(priced.map(step))].sort((a, b) => b - a)) {   // 동이 있는 구간만 (빈 줄은 만들지 않는다)
     // 비쌈(빨강) → 싼 쪽(파랑)
     const t = top === bottom ? 0 : (top - s) / (top - bottom);
     const hue = `color-mix(in srgb, #3b7be0 ${Math.round(t * 100)}%, #e0525e)`;
@@ -139,9 +151,9 @@ function grdRender(key) {
     cols.map((c) => `<th scope="col">${esc(c.name)}</th>`).join("") + `</tr></thead><tbody>${body}</tbody></table>`;
   box.hidden = false;
   sub.textContent = "급지표는 위로 갈수록 비싼 동네입니다 · 평당가 단위 만 원 · 동 이름에 마우스를 올리면 자세한 값이 나옵니다";
-  note.textContent = "최근 12개월 아파트 매매의 중간값입니다. 새 아파트가 많은 동이 부풀려 보이지 않게, 모든 거래를 10년차 기준으로 1년에 4%씩 맞췄습니다" +
-    "(실제 거래 가격과는 다릅니다). 30년 넘은 아파트는 30년으로 보고, 평당가는 공급면적(84㎡ = 34평) 기준입니다." +
-    " 12개월에 거래가 5건 미만이면 24개월로 늘려 보고, 그래도 모자라면 '자료 부족'에 넣었습니다. 출처: 국토교통부 실거래가" +
+  note.textContent = "그 동네에서 비싸게 팔리는 84㎡가 얼마인지로 나눈 표입니다. 최근 12개월 84㎡(전용 80~85㎡) 아파트 매매 중 비싼 쪽 20%의 가운데 값이고, 보정하지 않은 실제 거래 가격입니다." +
+    " 새 아파트가 들어온 동은 높게 나올 수 있습니다. 평당가는 공급면적(84㎡ = 34평) 기준입니다. 12개월에 84㎡ 거래가 5건 미만이면 24개월로 늘려 봅니다." +
+    " 그래도 모자란 동은 모든 평수로 계산해 이름 뒤에 *를 붙였고, 모든 평수로도 5건 미만이면 '자료 부족'에 넣었습니다. 출처: 국토교통부 실거래가" +
     (GRD.data.updated_at ? ` (${GRD.data.updated_at} 받음)` : "") + "." +
     (missing.length ? ` 아직 받지 않은 곳: ${missing.join(", ")}.` : "");
 }

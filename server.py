@@ -7,6 +7,7 @@ import shutil
 import sys
 import traceback
 import webbrowser
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -35,6 +36,20 @@ def load_config() -> dict:
     except ValueError as e:
         print(f"[경고] config.json 형식 오류: {e}", file=sys.stderr)
         return {}
+
+
+_grade_memo: dict = {}
+
+
+def grade_data() -> dict:
+    """급지 화면 자료. 전국이면 계산이 몇 초 걸려서, 받아 둔 파일이나 날짜가 바뀌었을 때만 다시 계산한다."""
+    stamp = lambda p: p.stat().st_mtime if p.exists() else 0  # noqa: E731
+    tag = (stamp(grade.CACHE), stamp(kapt.CACHE), date.today())
+    if _grade_memo.get("tag") != tag:
+        data = grade.output(grade.load_cache())
+        data["stock"] = stock.output(kapt.load_cache())   # 아파트 구성 표
+        _grade_memo.update(tag=tag, data=data)
+    return _grade_memo["data"]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -84,8 +99,7 @@ class Handler(BaseHTTPRequestHandler):
             # 급지표: 가격 받기는 GitHub(grade.yml)가 하고, 여기서는 복사해 온 것으로 계산만 한다
             grade.refresh_in_background(float(load_config().get("cache_hours", 6)))
             kapt.refresh_in_background(float(load_config().get("cache_hours", 6)))
-            data = grade.output(grade.load_cache())
-            data["stock"] = stock.output(kapt.load_cache())   # 아파트 구성 표
+            data = grade_data()
             self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
                        "application/json; charset=utf-8")
             return

@@ -1,4 +1,4 @@
-# 급지표(부동산 탭 > 급지)에 쓸 아파트 매매 가격을 매일 받는다. 지금은 대구만.
+# 급지표(부동산 탭 > 급지)에 쓸 아파트 매매 가격을 매일 받는다 (홈페이지 지역 목록에 있는 시·군·구 전체).
 # - 최근 24개월 중 없는 달과, 7일이 지난 최근 3개월만 다시 받는다.
 # - 받은 결과(grade_state.json)는 grade-data 브랜치에 저장한다. 사이트 갱신(pages.yml)과 내 PC 서버는 여기서 가져간다.
 name: 급지표 가격 받기
@@ -39,7 +39,7 @@ jobs:
       - name: 매매 가격 받기 (최대 25분)
         env:
           DATAGOKR_TRADE_KEY: ${{ secrets.DATAGOKR_TRADE_KEY }}
-        run: python -u grade.py 대구광역시
+        run: python -u grade.py
       - name: 결과를 grade-data 브랜치에 저장
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

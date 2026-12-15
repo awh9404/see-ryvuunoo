@@ -104,7 +104,7 @@ class UpdateTest(unittest.TestCase):
     def test_resumes_only_missing(self):
         state = kapt.empty_state()
         state.update(list_at="2026-12-07", codes={"A": "1", "B": "2"},
-                     info={"A": {"use": "20200101"}})
+                     info={"A": {"use": "20200101", "area": [0, 0, 0, 0]}})
         asked = []
 
         def fake_get(url, params, key):
@@ -185,7 +185,7 @@ class UpdateTest(unittest.TestCase):
         # 여러 날 계속 실패한 단지는 포기: 더 부르지 않고, 그 구는 '다 받음'으로 친다
         state = kapt.empty_state()
         state.update(list_at="2026-12-07", codes={"A": "2635010100", "B": "2635010100"},
-                     info={"A": {"bjd": "2635010100"}}, fail={"B": kapt.GIVE_UP})
+                     info={"A": {"bjd": "2635010100", "area": [0, 0, 0, 0]}}, fail={"B": kapt.GIVE_UP})
         self.assertEqual(kapt.todo(state), [])
         self.assertIn("26350", kapt.complete_sgg(state))
         self.assertEqual(kapt.progress(state)["포기"], 1)
@@ -226,7 +226,7 @@ class AreaTest(unittest.TestCase):
                     info={"대구옛": {"name": "옛"}, "대구끝": {"area": [1, 0, 0, 0]}, "서울옛": {}})
 
     def test_daegu_area_first_then_missing(self):
-        self.assertEqual(kapt.todo(self.state()), ["대구옛", "대구새", "부산"])   # 서울옛은 다시 받지 않는다
+        self.assertEqual(kapt.todo(self.state()), ["대구옛", "대구새", "부산", "서울옛"])   # 대구 → 입주물량 → 나머지 평형
 
     def test_area_saved_and_old_info_kept_on_failure(self):
         item = {"item": {"kaptName": "새", "kaptMparea60": 3.0, "kaptMparea85": None, "kaptMparea136": "1"}}

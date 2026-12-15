@@ -1,13 +1,13 @@
-"""동 단위 급지표: 국토교통부 아파트 매매 실거래가로 동마다 '연식을 맞춘 평당가'를 구한다.
+"""동 단위 급지표: 국토교통부 아파트 매매 실거래가로 동마다 '84㎡ 중 비싼 쪽 아파트가 얼마인지'를 구한다.
 
-아파트 값은 연식 영향이 커서, 신축만 있는 동이 부풀려 보이지 않게 모두 10년차로 맞춘 뒤 비교한다.
-사용자가 정한 것 (2026-12-10): 1년에 4% 고정 (정확한 값이 아니라 급지를 나누려는 것이라 단순하게).
-기본값: 10년차 기준, 30년 넘으면 30년으로(재건축 기대감이 값에 섞이지 않게), 최근 12개월 중간값,
-       5건 미만이면 24개월로 늘려 보고 그래도 5건 미만이면 '자료 부족'.
+사용자가 정한 것 (2026-12-15): 보정하지 않은 실제 가격을 쓴다 ("지금 가격이 그냥 그 가격 아닐까").
+  · 최근 12개월 84㎡ 거래만 보고, 비싼 쪽 20%의 가운데 값을 그 동의 값으로 쓴다 (5건 미만이면 24개월)
+  · 84㎡ 거래가 그래도 5건 미만인 동만 모든 평수로 채우고 화면에 * 를 붙인다. 그것도 부족하면 '자료 부족'
+연식 보정(1년 4% 등)은 해 봤다가 뺐다 — 서울·분당·인천처럼 오래돼도 안 깎이는 곳마다 예외가 필요했다.
 
 거래량(molit.py)과 같은 API를 쓰지만 상태 파일은 따로 둔다 (cache/grade.json) — 내 PC의 molit.json은
 GitHub 것으로 덮어써지기 때문.
-받기는 GitHub Actions(grade.yml)가 매일 하고(python grade.py 대구광역시), 내 PC 서버는 복사만 해 온다 (mirror).
+받기는 GitHub Actions(grade.yml)가 매일 하고(python grade.py), 내 PC 서버는 복사만 해 온다 (mirror).
 """
 from __future__ import annotations
 
@@ -27,24 +27,25 @@ import molit
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "grade.json"
 STATE_URL = "https://raw.githubusercontent.com/awh9404/see-ryvuunoo/grade-data/grade_state.json"
-VERSION = 1
-RATE, REF_AGE, MAX_AGE = 0.04, 10, 30
+KB_URL = "https://awh9404.github.io/see-ryvuunoo/kb.json"   # 홈페이지 지역 목록 (내 PC에는 cache/kb.json)
+VERSION = 2   # 2: 거래마다 전용면적(84㎡ 안팎은 단지 이름도) 저장
+TOP, TOP_MIN = 0.2, 3        # 비싼 쪽 20%, 적어도 3건 (비싼 거래 하나에 끌려가지 않게)
 MONTHS, MIN_DEALS = (12, 24), 5
 SUPPLY = 1.33                # 공급면적 ÷ 전용면적 (84㎡ ≈ 34평)
 PYEONG = 3.3058
+AREA = (80, 85)              # 전용 80~85㎡ = 흔히 말하는 84㎡(34평)
 PASSES = 4                   # 서버가 자주 끊기는 날에도 빠진 칸이 없게 실패한 칸만 다시 도는 횟수
 RECENT_MONTHS, RECENT_DAYS = 3, 7   # 최근 3개월은 신고가 더 들어오므로 7일마다 다시 받는다
 
 
 # ── 계산 ─────────────────────────────────────────────────────────────
-def adjust(pp: float, age: int) -> float:
-    """평당가를 10년차였다면의 값으로. 3년차 4,000 → 4,000 ÷ 1.28, 20년차 2,000 → 2,000 × 1.4."""
-    d = min(max(age, 0), MAX_AGE) - REF_AGE
-    return pp * (1 + RATE * d) if d >= 0 else pp / (1 + RATE * -d)
+def top_price(pps: list[float]) -> int:
+    """비싼 쪽 20% 거래의 가운데 평당가."""
+    return round(statistics.median(sorted(pps, reverse=True)[:max(TOP_MIN, round(len(pps) * TOP))]))
 
 
-def deal_of(item) -> tuple[str, int, int] | None:
-    """거래 항목(XML) → (동, 공급 평당가 만원, 연차). 값이 빠진 거래는 None."""
+def deal_of(item) -> tuple[str, list] | None:
+    """거래 항목(XML) → (동, [공급 평당가 만원, 연차, 전용㎡, 84㎡면 단지 이름]). 값이 빠진 거래는 None."""
     def num(tag):
         try:
             return float((item.findtext(tag) or "").replace(",", "").strip())
@@ -54,21 +55,30 @@ def deal_of(item) -> tuple[str, int, int] | None:
     amount, area, built, year = num("dealAmount"), num("excluUseAr"), num("buildYear"), num("dealYear")
     if not dong or amount <= 0 or area <= 0 or built < 1900 or year < built - 3:
         return None
-    return dong, round(amount / (area * SUPPLY / PYEONG)), max(0, int(year - built))
+    deal = [round(amount / (area * SUPPLY / PYEONG)), max(0, int(year - built)), int(area)]
+    if AREA[0] <= deal[2] <= AREA[1]:
+        deal.append((item.findtext("aptNm") or "").strip())
+    return dong, deal
 
 
 def dong_values(months: dict[str, dict], today: date) -> dict[str, list]:
-    """한 시군구의 {연월: {동: [[평당가, 연차], ...]}} → {동: [맞춘 평당가 중간값 또는 None, 건수, 개월]}."""
+    """한 시군구의 {연월: {동: [거래(deal_of), ...]}} → {동: [비싼 쪽 평당가 또는 None, 건수, 개월]}.
+    84㎡ 거래가 부족해 모든 평수로 채운 동은 끝에 1이 붙는다: [평당가, 건수, 개월, 1]."""
     now = today.strftime("%Y%m")
     out = {}
     for d in sorted({d for m in months.values() for d in m}):
-        for n in MONTHS:
-            first = molit._ym_add(now, 1 - n)
-            xs = [adjust(pp, age) for ym, m in months.items() if first <= ym <= now for pp, age in m.get(d, [])]
+        for lo, hi, mark in ((*AREA, []), (0, 9999, [1])):
+            for n in MONTHS:
+                first = molit._ym_add(now, 1 - n)
+                xs = [x[0] for ym, m in months.items() if first <= ym <= now for x in m.get(d, []) if lo <= x[2] <= hi]
+                if len(xs) >= MIN_DEALS:
+                    break
             if len(xs) >= MIN_DEALS:
+                out[d] = [top_price(xs), len(xs), n, *mark]
                 break
-        if xs:
-            out[d] = [round(statistics.median(xs)) if len(xs) >= MIN_DEALS else None, len(xs), n]
+        else:
+            if xs:
+                out[d] = [None, len(xs), n]
     return out
 
 
@@ -84,13 +94,42 @@ def output(state: dict | None, today: date | None = None) -> dict:
         if any(ym not in months for ym in need):
             pending.append(path)
             continue
-        for d, (pp, n, m) in dong_values(months, today).items():
-            # 제주처럼 두 시가 한 경로로 합쳐지는 곳에서 같은 동 이름이 겹치면 거래가 많은 쪽을 쓴다
+        for d, v in dong_values(months, today).items():
+            # 제주처럼 두 시가 한 경로로 합쳐지는 곳에서 같은 동 이름이 겹치면 84㎡로 낸 값, 그다음 거래가 많은 쪽을 쓴다
+            rank = lambda x: (x[0] is not None, len(x) == 3, x[1])  # noqa: E731
             old = regions.setdefault(path, {}).get(d)
-            if not old or n > old[1]:
-                regions[path][d] = [pp, n, m]
+            if not old or rank(v) > rank(old):
+                regions[path][d] = v
         regions.setdefault(path, {})
     return {"regions": regions, "pending": sorted(pending), "updated_at": (state or {}).get("updated_at")}
+
+
+# ── 받을 지역 ─────────────────────────────────────────────────────────
+def wanted_codes(codes: dict[str, str], kb_keys) -> list[str]:
+    """홈페이지 지역 목록에 있는 시군구만 (사용자 결정 2026-12-10).
+    KB '경상남도/양산' ↔ 실거래 '양산시', '서울특별시/강남11개구/강남구' ↔ '서울특별시/강남구'를 맞추고,
+    구가 있는 시(수원시)가 목록에 있으면 그 아래 구도 넣는다."""
+    listed = {"/".join(x for x in k.split("/") if not x.endswith("개구")) for k in kb_keys}
+    listed |= {k + "시" for k in listed}
+    out = []
+    for c, name in codes.items():
+        p = molit.region_path(name)
+        if "/".join(p) in listed or any("/".join(p[:i]) in listed for i in range(2, len(p))):
+            out.append(c)
+    return out
+
+
+def kb_region_keys() -> list[str]:
+    """홈페이지 지역 키. 못 구하면 빈 목록."""
+    try:
+        kb = json.loads((ROOT / "cache" / "kb.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        try:
+            with urllib.request.urlopen(KB_URL, timeout=60) as r:
+                kb = json.loads(r.read().decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            return []
+    return [r["key"] for r in kb.get("regions", [])]
 
 
 # ── 받기 ─────────────────────────────────────────────────────────────
@@ -106,7 +145,7 @@ def fetch_prices(key: str, code: str, ym: str) -> dict[str, list]:
     def add(item):
         d = deal_of(item)
         if d:
-            got.setdefault(d[0], []).append([d[1], d[2]])
+            got.setdefault(d[0], []).append(d[1])
     molit.fetch_month("trade", key, code, ym, on_trade=add)
     return got
 
@@ -167,6 +206,12 @@ def save_cache(state: dict) -> None:
     tmp.replace(CACHE)
 
 
+def newer(remote: dict | None, local: dict | None) -> bool:
+    """GitHub 상태로 바꿔도 되나: 받아 둔 칸이 내 PC보다 적지 않을 때만 (내 PC에서 먼저 넓힌 지역이 지워지지 않게)."""
+    cells = lambda s: sum(len(m) for m in (s or {}).get("prices", {}).values())  # noqa: E731
+    return bool(remote) and cells(remote) >= cells(local)
+
+
 def mirror() -> dict | None:
     """GitHub(grade-data 브랜치)에 쌓인 가격 상태. 실패하면 None."""
     try:
@@ -189,7 +234,8 @@ def refresh_in_background(hours: float = 6) -> None:
 
     def run():
         try:
-            s = mirror() or st
+            remote = mirror()
+            s = remote if newer(remote, st) else st
             if s:
                 s["checked_at"] = time.time()
                 save_cache(s)
@@ -199,12 +245,18 @@ def refresh_in_background(hours: float = 6) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.exit("받을 시·도를 적어 주세요. 예: python grade.py 대구광역시")
+    # python grade.py → 홈페이지 지역 전체 / python grade.py 대구광역시 → 그 시·도만
     cfg_path = ROOT / "config.json"
     cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig")) if cfg_path.exists() else {}
     api_key = (os.environ.get("DATAGOKR_TRADE_KEY") or cfg.get("datagokr_trade_key") or "").strip()
     if not api_key:
         sys.exit("매매 실거래가 키가 없습니다")
-    want = [c for c, name in molit.load_codes().items() if molit.region_path(name)[0] in sys.argv[1:]]
-    save_cache(update(api_key, load_cache(), want))
+    all_codes = molit.load_codes()
+    if len(sys.argv) > 1:
+        want = [c for c, name in all_codes.items() if molit.region_path(name)[0] in sys.argv[1:]]
+    else:
+        want = wanted_codes(all_codes, kb_region_keys())
+        if not want:
+            sys.exit("홈페이지 지역 목록을 구하지 못해 멈춥니다")
+    print(f"시군구 {len(want)}곳", flush=True)
+    save_cache(update(api_key, load_cache(), want, deadline_s=float(os.environ.get("GRADE_DEADLINE_S", 1500))))

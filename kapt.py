@@ -41,7 +41,7 @@ KINDS = ("아파트", "주상복합")
 MAX_STREAK = 10         # 이만큼 연달아 실패하면(서버 점검·먹통) 그날은 멈춘다
 GIVE_UP = 5             # 한 단지가 이만큼(서로 다른 날) 실패하면 포기 — 그 단지 하나 때문에 구 전체가 안 나오는 걸 막는다
 AREAS = ("kaptMparea60", "kaptMparea85", "kaptMparea135", "kaptMparea136")   # 전용 ~60 / ~85 / ~135 / 135㎡ 초과 세대수
-AREA_FIRST = ("27",)    # 급지 탭 평형 분포용: 면적 없이 받아 둔 단지를 다시 받을 시·도 (대구, 사용자 요청 2026-12-15)
+AREA_FIRST = ("27",)    # 급지 탭 평형 분포용: 면적 없이 받아 둔 단지를 가장 먼저 다시 받을 시·도 (대구, 사용자 요청 2026-12-15)
 LIMIT_WORDS = ("LIMITED_NUMBER_OF_SERVICE_REQUESTS", "SERVICE_KEY_IS_NOT_REGISTERED", "SERVICE_ACCESS_DENIED")
 
 
@@ -149,12 +149,12 @@ def gave_up(state: dict) -> set[str]:
 
 
 def todo(state: dict) -> list[str]:
-    """받을 단지: AREA_FIRST 시·도(안 받은 곳 + 면적 없이 받은 곳) 먼저, 그다음 나머지 안 받은 단지.
-    각각 실패가 적은 것부터, 포기한 단지는 뺌."""
+    """받을 단지: ① AREA_FIRST 시·도(안 받은 곳 + 면적 없이 받은 곳) ② 나머지 안 받은 단지 (입주물량)
+    ③ 나머지 면적 없이 받은 단지 (급지 탭 평형 분포, 전국). 각각 실패가 적은 것부터, 포기한 단지는 뺌."""
     skip, info = gave_up(state), state["info"]
-    first = {c for c, b in state["codes"].items() if str(b).startswith(AREA_FIRST) and "area" not in info.get(c, {})}
-    left = [c for c in state["codes"] if (c not in info or c in first) and c not in skip]
-    return sorted(left, key=lambda c: (c not in first, state["fail"].get(c, 0)))
+    left = [c for c in state["codes"] if "area" not in info.get(c, {}) and c not in skip]
+    rank = lambda c: 0 if str(state["codes"][c]).startswith(AREA_FIRST) else 1 if c not in info else 2  # noqa: E731
+    return sorted(left, key=lambda c: (rank(c), state["fail"].get(c, 0)))
 
 
 def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: float = 6 * 3600,

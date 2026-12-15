@@ -44,10 +44,9 @@ def output(apts: dict | None, today: date | None = None, plan: dict[str, int] | 
     names = molit.load_codes()
     plan = presale(today, names) if plan is None else plan
     listed, info, out = (apts or {}).get("codes", {}), (apts or {}).get("info", {}), {}
-    started = {str(listed[c])[:5] for c in info if c in listed}   # 한 번도 받지 않은 시군구는 내보내지 않는다
     for c, bjd in listed.items():
         sgg = str(bjd)[:5]
-        if sgg not in started or sgg not in names:
+        if sgg not in names:
             continue
         path = "/".join(molit.region_path(names[sgg]))
         d = out.setdefault(path, {"n": 0, "age": 0, "ages": [0] * 4, "plan": 0, "area": [0] * 4, "noarea": 0, "wait": 0, "left": 0, "_s": set()})

@@ -18,23 +18,23 @@ def xml(rows):
             f"<totalCount>{len(rows)}</totalCount></body></response>").encode("utf-8")
 
 
-class AdjustTest(unittest.TestCase):
-    def test_user_examples(self):
-        self.assertAlmostEqual(grade.adjust(4000, 3), 3125)
-        self.assertAlmostEqual(grade.adjust(2000, 20), 2800)
-        self.assertEqual(grade.adjust(3000, 10), 3000)
+def deals(*pps, area=84):
+    return [[pp, 10, area, "가단지"] if 80 <= area <= 85 else [pp, 10, area] for pp in pps]
 
-    def test_over_30_counts_as_30(self):
-        self.assertEqual(grade.adjust(2000, 45), grade.adjust(2000, 30))
+
+class TopTest(unittest.TestCase):
+    def test_middle_of_top_20_percent(self):
+        self.assertEqual(grade.top_price(list(range(100, 2100, 100))), 1850)   # 20건 → 비싼 4건(2000~1700)의 가운데
+        self.assertEqual(grade.top_price([5000, 3000, 2900, 1000, 900]), 3000)   # 적어도 3건을 본다 (비싼 거래 하나에 끌려가지 않게)
 
 
 class FetchTest(unittest.TestCase):
     def test_prices_skip_cancelled_and_broken(self):
-        ok = {"umdNm": "범어동", "dealAmount": "102,000", "excluUseAr": "84.5", "buildYear": "2016", "dealYear": "2026", "cdealType": " "}
-        rows = [ok, {**ok, "cdealType": "O"}, {**ok, "buildYear": ""}, {**ok, "umdNm": ""}]
+        ok = {"umdNm": "범어동", "dealAmount": "102,000", "excluUseAr": "84.5", "buildYear": "2016", "dealYear": "2026", "cdealType": " ", "aptNm": "가단지"}
+        rows = [ok, {**ok, "cdealType": "O"}, {**ok, "buildYear": ""}, {**ok, "umdNm": ""}, {**ok, "excluUseAr": "59.9"}]
         with mock.patch.object(molit, "_open", return_value=xml(rows)):
             got = grade.fetch_prices("k", "27260", "202611")
-        self.assertEqual(got, {"범어동": [[3000, 10]]})   # 102,000만 원 ÷ 34.0평
+        self.assertEqual(got, {"범어동": [[3000, 10, 84, "가단지"], [4233, 10, 59]]})   # 102,000만 원 ÷ 34.0평, 단지 이름은 84㎡만
 
     def test_eup_myeon_not_split_by_ri(self):
         row = {"umdNm": "다사읍 세천리", "dealAmount": "102,000", "excluUseAr": "84.5", "buildYear": "2016", "dealYear": "2026"}
@@ -43,19 +43,35 @@ class FetchTest(unittest.TestCase):
 
 
 class DongTest(unittest.TestCase):
-    def test_median_then_24_months_then_short(self):
+    def test_12_then_24_months_then_short(self):
         months = {
-            "202611": {"가동": [[3000, 10]] * 4 + [[9000, 10]], "나동": [[2000, 10]] * 3, "다동": [[1000, 10]]},
-            "202503": {"가동": [[100, 10]] * 9, "나동": [[2200, 10]] * 3},   # 12개월 밖, 24개월 안
-            "202401": {"다동": [[1000, 10]] * 9},                            # 24개월 밖
+            "202611": {"가동": deals(3000, 3000, 3000, 3000, 9000), "나동": deals(2000, 2000, 2000), "다동": deals(1000)},
+            "202503": {"가동": deals(*[100] * 9), "나동": deals(2200, 2200, 2200)},   # 12개월 밖, 24개월 안
+            "202401": {"다동": deals(*[1000] * 9)},                                  # 24개월 밖
         }
         self.assertEqual(grade.dong_values(months, TODAY),
-                         {"가동": [3000, 5, 12], "나동": [2100, 6, 24], "다동": [None, 1, 24]})
+                         {"가동": [3000, 5, 12], "나동": [2200, 6, 24], "다동": [None, 1, 24]})
 
-    def test_new_build_not_inflated(self):
-        months = {"202611": {"신축동": [[4200, 0]] * 5, "구축동": [[3100, 15]] * 5}}
+    def test_real_price_whatever_the_age(self):
+        months = {"202611": {"신축동": [[4200, 0, 84, "가"]] * 5, "구축동": [[3100, 40, 84, "나"]] * 5}}
         v = grade.dong_values(months, TODAY)
-        self.assertGreater(v["구축동"][0], v["신축동"][0])
+        self.assertEqual((v["신축동"][0], v["구축동"][0]), (4200, 3100))
+
+    def test_other_sizes_only_when_84_is_short(self):
+        months = {"202611": {"가동": deals(*[2000] * 5) + deals(*[9000] * 9, area=59),       # 84㎡가 충분하면 84㎡만
+                             "나동": deals(*[2000] * 2) + deals(*[3000] * 9, area=59),       # 부족하면 모든 평수 (끝에 1)
+                             "다동": deals(*[2000] * 2) + deals(3000, area=59)}}
+        self.assertEqual(grade.dong_values(months, TODAY),
+                         {"가동": [2000, 5, 12], "나동": [3000, 11, 12, 1], "다동": [None, 3, 24]})
+
+    def test_same_dong_name_prefers_84(self):   # 제주처럼 두 시가 한 경로로 합쳐지는 곳
+        old = {ym: {"가동": deals(3000, area=59)} for ym in grade.window(TODAY)}
+        new = {ym: {"가동": deals(2000)} for ym in grade.window(TODAY)[:6]}
+        new.update({ym: {} for ym in grade.window(TODAY)[6:]})
+        for a, b in ((old, new), (new, old)):
+            with mock.patch.object(molit, "load_codes", return_value={"1": "가도 나시", "2": "가도 나시"}):
+                r = grade.output({"prices": {"1": a, "2": b}}, TODAY)["regions"]
+            self.assertEqual(list(r.values())[0]["가동"], [2000, 6, 12])
 
 
 class UpdateTest(unittest.TestCase):
@@ -67,7 +83,7 @@ class UpdateTest(unittest.TestCase):
             if (code, ym) in fail_once:
                 fail_once.clear()
                 raise ValueError("일시 오류")
-            return {"범어동": [[3000, 10]]}
+            return {"범어동": deals(3000)}
         with mock.patch.object(grade, "fetch_prices", side_effect=fake):
             st = grade.update("k", None, ["27260"], today=TODAY, log=lambda *_: None)
             self.assertEqual(len(calls), 25)                      # 24칸 + 실패한 칸만 한 번 더
@@ -95,15 +111,32 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual([len(m) for m in st["prices"].values()], [24, 24])
 
     def test_limit_keeps_what_was_received(self):
-        with mock.patch.object(grade, "fetch_prices", side_effect=[{"범어동": [[3000, 10]]}, molit.LimitReached("한도")]):
+        with mock.patch.object(grade, "fetch_prices", side_effect=[{"범어동": deals(3000)}, molit.LimitReached("한도")]):
             st = grade.update("k", None, ["27260"], workers=1, today=TODAY, log=lambda *_: None)
         self.assertEqual(len(st["prices"]["27260"]), 1)
 
 
+class RegionTest(unittest.TestCase):
+    def test_only_homepage_regions(self):
+        codes = {"1": "서울특별시 강남구", "2": "경상남도 양산시", "3": "경기도 수원시 장안구", "4": "경상북도 경주시", "5": "세종특별자치시 세종시",
+                 "6": "제주특별자치도 서귀포시", "7": "부산광역시 기장군"}
+        keys = ["서울특별시", "서울특별시/강남11개구", "서울특별시/강남11개구/강남구", "경상남도/양산", "경기도/수원시", "경상북도",
+                "세종특별자치시", "제주특별자치도/제주·서귀포", "부산광역시"]
+        self.assertEqual(grade.wanted_codes(codes, keys), ["1", "2", "3", "5", "6"])   # 시·도만 있는 경주·기장은 뺀다
+        self.assertEqual(grade.wanted_codes(codes, []), [])
+
+
 class MirrorTest(unittest.TestCase):
+    def test_smaller_remote_does_not_replace(self):
+        big, small = {"prices": {"a": {"1": {}, "2": {}}}}, {"prices": {"a": {"1": {}}}}
+        self.assertTrue(grade.newer(big, small))
+        self.assertTrue(grade.newer(small, None))
+        self.assertFalse(grade.newer(small, big))
+        self.assertFalse(grade.newer(None, None))
+
     def test_bad_remote_is_ignored(self):
         import io
-        for body in (b"404: Not Found", b'{"version": 0, "prices": {"a": {}}}', b'{"version": 1, "prices": {}}'):
+        for body in (b"404: Not Found", b'{"version": 0, "prices": {"a": {}}}', b'{"version": 1, "prices": {"a": {}}}', b'{"version": 2, "prices": {}}'):
             with mock.patch.object(grade.urllib.request, "urlopen", return_value=io.BytesIO(body)):
                 self.assertIsNone(grade.mirror())
 
