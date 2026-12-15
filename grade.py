@@ -32,6 +32,7 @@ RATE, REF_AGE, MAX_AGE = 0.04, 10, 30
 MONTHS, MIN_DEALS = (12, 24), 5
 SUPPLY = 1.33                # 공급면적 ÷ 전용면적 (84㎡ ≈ 34평)
 PYEONG = 3.3058
+PASSES = 4                   # 서버가 자주 끊기는 날에도 빠진 칸이 없게 실패한 칸만 다시 도는 횟수
 RECENT_MONTHS, RECENT_DAYS = 3, 7   # 최근 3개월은 신고가 더 들어오므로 7일마다 다시 받는다
 
 
@@ -112,7 +113,7 @@ def fetch_prices(key: str, code: str, ym: str) -> dict[str, list]:
 
 def update(key: str, state: dict | None, codes: list[str], deadline_s: float = 1500, workers: int = 4,
            today: date | None = None, log=print) -> dict:
-    """codes의 24개월 중 없는 달 + 오래된 최근 3개월을 받아 state에 채운다. 실패한 칸은 다음에 다시."""
+    """codes의 24개월 중 없는 달 + 오래된 최근 3개월을 받아 state에 채운다. 실패한 칸은 이번 실행에서 최대 PASSES번 돌고, 그래도 안 되면 다음에 다시."""
     today = today or date.today()
     if not state or state.get("version") != VERSION:
         state = {"version": VERSION, "prices": {}, "got": {}}
@@ -120,22 +121,26 @@ def update(key: str, state: dict | None, codes: list[str], deadline_s: float = 1
     tasks = [(c, ym) for i, ym in enumerate(yms) for c in codes
              if ym not in state["prices"].get(c, {}) or (i < RECENT_MONTHS and state["got"].get(f"{c}-{ym}", 0) < old)]
     stop_at, stop, errors, done = time.time() + deadline_s, threading.Event(), [], {}
+    streak = [0]
 
     def work(t):
         if stop.is_set() or time.time() > stop_at:
             return
         try:
             done[t] = fetch_prices(key, *t)
+            streak[0] = 0
         except molit.LimitReached as e:
             stop.set()
             errors.append(f"멈춤: {e}")
         except Exception as e:  # noqa: BLE001 — 한 칸 실패는 다음에 다시
             errors.append(f"{type(e).__name__} {t[0]} {t[1]}")
-            if len(errors) >= molit.FAIL_STREAK:
+            streak[0] += 1
+            if streak[0] >= molit.FAIL_STREAK:   # 연달아 실패 = 서버 먹통
                 stop.set()
 
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        list(ex.map(work, tasks))
+    for _ in range(PASSES):
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            list(ex.map(work, [t for t in tasks if t not in done]))
     for (c, ym), got in done.items():
         state["prices"].setdefault(c, {})[ym] = got
         state["got"][f"{c}-{ym}"] = time.time()

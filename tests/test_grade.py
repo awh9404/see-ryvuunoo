@@ -70,14 +70,29 @@ class UpdateTest(unittest.TestCase):
             return {"범어동": [[3000, 10]]}
         with mock.patch.object(grade, "fetch_prices", side_effect=fake):
             st = grade.update("k", None, ["27260"], today=TODAY, log=lambda *_: None)
-            self.assertEqual(len(calls), 24)
-            self.assertIn("대구광역시/수성구", grade.output(st, TODAY)["pending"])   # 한 달이 비면 아직 안 보여준다
+            self.assertEqual(len(calls), 25)                      # 24칸 + 실패한 칸만 한 번 더
+            self.assertEqual(calls[-1], ("27260", "202505"))
             calls.clear()
+            del st["prices"]["27260"]["202505"]
+            self.assertIn("대구광역시/수성구", grade.output(st, TODAY)["pending"])   # 한 달이 비면 아직 안 보여준다
             st["prices"]["27260"]["202301"] = {}
             st = grade.update("k", st, ["27260"], today=TODAY, log=lambda *_: None)
-        self.assertEqual(calls, [("27260", "202505")])            # 실패한 칸만 다시
+        self.assertEqual(calls, [("27260", "202505")])            # 빠진 칸만 다시
         self.assertNotIn("202301", st["prices"]["27260"])
         self.assertEqual(grade.output(st, TODAY)["regions"], {"대구광역시/수성구": {"범어동": [3000, 12, 12]}})
+
+    def test_scattered_failures_do_not_stop(self):
+        n = [0]
+
+        def flaky(key, code, ym):
+            n[0] += 1
+            if n[0] % 3:
+                raise ValueError("끊김")
+            return {}
+        with mock.patch.object(grade, "fetch_prices", side_effect=flaky), mock.patch.object(grade, "PASSES", 20), \
+             mock.patch.object(molit, "FAIL_STREAK", 5):
+            st = grade.update("k", None, ["27260", "27110"], workers=1, today=TODAY, log=lambda *_: None)
+        self.assertEqual([len(m) for m in st["prices"].values()], [24, 24])
 
     def test_limit_keeps_what_was_received(self):
         with mock.patch.object(grade, "fetch_prices", side_effect=[{"범어동": [[3000, 10]]}, molit.LimitReached("한도")]):
