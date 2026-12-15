@@ -310,3 +310,23 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
 .recent-t td:nth-child(2), .recent-t td:nth-child(3) { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .recent-t td:first-child { min-width: 11em; }
 .recent-note { color: var(--muted); font-size: .78rem; padding: 6px 10px 8px; }
+
+/* ── 급지표 (부동산 탭 > 급지) ── */
+.grd-scroll { overflow-x: auto; margin-top: 12px; }
+.grd-t { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+.grd-t th, .grd-t td { border: 1px solid var(--rule); padding: 6px 9px; vertical-align: middle; }
+.grd-t td { min-width: 104px; text-align: center; word-break: keep-all; line-height: 1.6; }
+.grd-t.one td { text-align: left; }
+.grd-t thead th { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
+.grd-t tbody th { background: color-mix(in srgb, var(--g, var(--surface-2)) 42%, var(--surface)); font-weight: 500;
+  white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; width: 1%; }
+.grd-t th:first-child { position: sticky; left: 0; }
+.grd-t small { color: var(--muted); font-weight: 400; }
+.grd-d { cursor: default; }
+.grd-few td, .grd-few th { color: var(--muted); }
+.grd-s { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.grd-s th, .grd-s td { border: 1px solid var(--rule); padding: 6px 8px; text-align: center; white-space: nowrap; }
+.grd-s thead th { background: var(--surface-2); font-weight: 600; line-height: 1.35; }
+.grd-s tbody th { font-weight: 600; }
+.grd-s small { color: var(--muted); font-weight: 400; }
+.grd-s .grd-wait { color: var(--muted); }

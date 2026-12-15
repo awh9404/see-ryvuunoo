@@ -13,6 +13,7 @@
 <script src="app.js" defer></script>
 <script src="realestate.js" defer></script>
 <script src="supply.js" defer></script>
+<script src="grade.js" defer></script>
 <script src="school.js" defer></script>
 <script src="recent.js" defer></script>
 </head>
@@ -266,6 +267,7 @@
       <button type="button" role="tab" data-sub="supplyvol" aria-selected="false">공급물량</button>
       <button type="button" role="tab" data-sub="conv" aria-selected="false">전월세전환율</button>
       <button type="button" role="tab" data-sub="outlook" aria-selected="false">미래전망</button>
+      <button type="button" role="tab" data-sub="grade" aria-selected="false">급지</button>
       <button type="button" role="tab" data-sub="school" aria-selected="false">학군</button>
     </div>
     <div class="re-chips" id="re-chips" role="group" aria-label="보여줄 데이터"></div>
@@ -303,6 +305,13 @@
           <div class="sup-scroll" id="sup-month-table"></div>
         </div>
       </div>
+    </div>
+    <div id="re-grade" hidden>
+      <h3 class="re-h3">아파트 구성</h3>
+      <div class="grd-scroll" id="grd-stock"></div>
+      <p class="note" id="grd-stock-note"></p>
+      <h3 class="re-h3">동별 급지표</h3>
+      <div class="grd-scroll" id="grd-table"></div>
     </div>
     <div id="re-school" hidden>
       <!-- 위: 막대 4개 (TOP 7, 2×2) / 아래: 표 4개 (칸이 많아 한 줄에 하나, 제목 클릭 정렬, 학교·동 이름 검색) -->

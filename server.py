@@ -12,12 +12,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import dataset
+import grade
 import kapt
 import kb
 import molit
 import permits
 import recent
 import school
+import stock
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -74,6 +76,16 @@ class Handler(BaseHTTPRequestHandler):
             molit.refresh_in_background(cfg, float(cfg.get("cache_hours", 6)))
             st = molit.load_cache()
             data = molit.output(st) if st else {"series": {}, "errors": ["아직 받은 거래량 자료가 없습니다 (받는 중)"]}
+            self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
+
+        if url.path == "/api/grade":
+            # 급지표: 가격 받기는 GitHub(grade.yml)가 하고, 여기서는 복사해 온 것으로 계산만 한다
+            grade.refresh_in_background(float(load_config().get("cache_hours", 6)))
+            kapt.refresh_in_background(float(load_config().get("cache_hours", 6)))
+            data = grade.output(grade.load_cache())
+            data["stock"] = stock.output(kapt.load_cache())   # 아파트 구성 표
             self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
                        "application/json; charset=utf-8")
             return

@@ -119,8 +119,9 @@ def _ym_add(ym: str, n: int) -> str:
     return f"{t // 12}{t % 12 + 1:02d}"
 
 
-def fetch_month(svc: str, key: str, code: str, ym: str) -> dict[str, int]:
-    """그 달 계약 건수. 매매 {'trade': n}, 전월세 {'jeonse': n, 'wolse': n}."""
+def fetch_month(svc: str, key: str, code: str, ym: str, on_trade=None) -> dict[str, int]:
+    """그 달 계약 건수. 매매 {'trade': n}, 전월세 {'jeonse': n, 'wolse': n}.
+    on_trade: 해제되지 않은 매매마다 거래 항목(XML)을 넘겨받을 함수 (급지표가 가격을 모을 때 씀, grade.py)."""
     counts = {"trade": 0} if svc == "trade" else {"jeonse": 0, "wolse": 0}
     seen = set()   # 전월세 중복 확인용 (단지, 층, 계약일, 전세/월세)
     page = 1
@@ -149,6 +150,8 @@ def fetch_month(svc: str, key: str, code: str, ym: str) -> dict[str, int]:
             if svc == "trade":
                 if not (it.findtext("cdealType") or "").strip():   # 해제된 거래 제외
                     counts["trade"] += 1
+                    if on_trade:
+                        on_trade(it)
             else:
                 num = lambda tag: float((it.findtext(tag) or "0").replace(",", "").strip() or 0)  # noqa: E731
                 kind = "jeonse" if num("monthlyRent") == 0 else "wolse"

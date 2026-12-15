@@ -219,6 +219,31 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("N", s["info"])
 
 
+class AreaTest(unittest.TestCase):
+    def state(self):
+        return dict(kapt.empty_state(), list_at="2026-12-15",
+                    codes={"부산": "2635010100", "대구옛": "2726010100", "대구새": "2726010100", "대구끝": "2726010100", "서울옛": "1111010100"},
+                    info={"대구옛": {"name": "옛"}, "대구끝": {"area": [1, 0, 0, 0]}, "서울옛": {}})
+
+    def test_daegu_area_first_then_missing(self):
+        self.assertEqual(kapt.todo(self.state()), ["대구옛", "대구새", "부산"])   # 서울옛은 다시 받지 않는다
+
+    def test_area_saved_and_old_info_kept_on_failure(self):
+        item = {"item": {"kaptName": "새", "kaptMparea60": 3.0, "kaptMparea85": None, "kaptMparea136": "1"}}
+        with mock.patch.object(kapt, "GAP_S", 0), \
+             mock.patch.object(kapt, "_get", side_effect=[kapt.Transient("x"), item, kapt.LimitReached("한도")]):
+            s = kapt.update("k", self.state(), today=date(2026, 12, 15), log=lambda *_: None)
+        self.assertEqual(s["info"]["대구옛"], {"name": "옛"})
+        self.assertEqual(s["fail"], {})                           # 이미 정보가 있는 단지는 실패로 세지 않음
+        self.assertEqual(s["info"]["대구새"]["area"], [3, 0, 0, 1])
+
+    def test_streak_of_area_refetch_does_not_crash(self):
+        st = dict(kapt.empty_state(), list_at="2026-12-15", codes={str(i): "2726010100" for i in range(30)}, info={str(i): {} for i in range(30)})
+        with mock.patch.object(kapt, "GAP_S", 0), mock.patch.object(kapt, "_get", side_effect=kapt.Transient("x")) as g:
+            s = kapt.update("k", st, today=date(2026, 12, 15), log=lambda *_: None)
+        self.assertEqual((g.call_count, s["fail"], len(s["info"])), (kapt.MAX_STREAK, {}, 30))
+
+
 class MirrorTest(unittest.TestCase):
     def st(self, n):
         return {"version": kapt.VERSION, "codes": {}, "info": {str(i): {} for i in range(n)}, "fail": {}}

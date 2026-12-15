@@ -40,6 +40,8 @@ GAP_S = 0.5             # 단지 정보 요청 사이 간격 (빨리 부르면 4
 KINDS = ("아파트", "주상복합")
 MAX_STREAK = 10         # 이만큼 연달아 실패하면(서버 점검·먹통) 그날은 멈춘다
 GIVE_UP = 5             # 한 단지가 이만큼(서로 다른 날) 실패하면 포기 — 그 단지 하나 때문에 구 전체가 안 나오는 걸 막는다
+AREAS = ("kaptMparea60", "kaptMparea85", "kaptMparea135", "kaptMparea136")   # 전용 ~60 / ~85 / ~135 / 135㎡ 초과 세대수
+AREA_FIRST = ("27",)    # 급지 탭 평형 분포용: 면적 없이 받아 둔 단지를 다시 받을 시·도 (대구, 사용자 요청 2026-12-15)
 LIMIT_WORDS = ("LIMITED_NUMBER_OF_SERVICE_REQUESTS", "SERVICE_KEY_IS_NOT_REGISTERED", "SERVICE_ACCESS_DENIED")
 
 
@@ -113,7 +115,7 @@ def pick(item: dict) -> dict:
     return {"name": (item.get("kaptName") or "").strip(), "bjd": str(item.get("bjdCode") or ""),
             "use": str(item.get("kaptUsedate") or "").strip(), "da": _num(item.get("kaptdaCnt")),
             "ho": _num(item.get("hoCnt")), "kind": (item.get("codeAptNm") or "").strip(),
-            "sale": (item.get("codeSaleNm") or "").strip()}
+            "sale": (item.get("codeSaleNm") or "").strip(), "area": [_num(item.get(k)) for k in AREAS]}
 
 
 def empty_state() -> dict:
@@ -147,10 +149,12 @@ def gave_up(state: dict) -> set[str]:
 
 
 def todo(state: dict) -> list[str]:
-    """아직 정보를 안 받은 단지 (실패가 적은 것부터, 포기한 단지는 뺌)."""
-    skip = gave_up(state)
-    left = [c for c in state["codes"] if c not in state["info"] and c not in skip]
-    return sorted(left, key=lambda c: state["fail"].get(c, 0))
+    """받을 단지: AREA_FIRST 시·도(안 받은 곳 + 면적 없이 받은 곳) 먼저, 그다음 나머지 안 받은 단지.
+    각각 실패가 적은 것부터, 포기한 단지는 뺌."""
+    skip, info = gave_up(state), state["info"]
+    first = {c for c, b in state["codes"].items() if str(b).startswith(AREA_FIRST) and "area" not in info.get(c, {})}
+    left = [c for c in state["codes"] if (c not in info or c in first) and c not in skip]
+    return sorted(left, key=lambda c: (c not in first, state["fail"].get(c, 0)))
 
 
 def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: float = 6 * 3600,
@@ -192,11 +196,14 @@ def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: flo
             state["fail"].pop(code, None)
             streak = []
         except Transient as e:
-            state["fail"][code] = state["fail"].get(code, 0) + 1
+            if code not in state["info"]:     # 면적만 다시 받는 단지는 이미 받은 정보가 있으니 실패로 세지 않는다
+                state["fail"][code] = state["fail"].get(code, 0) + 1
             streak.append(code)
             if len(streak) >= MAX_STREAK:     # 연달아 실패 = 서버가 멈춤 → 오늘은 그만
                 # 단지 탓이 아니므로 이번에 센 실패는 되돌린다 (안 그러면 멀쩡한 단지가 포기 쪽으로 밀린다)
                 for c in streak:
+                    if c not in state["fail"]:
+                        continue
                     state["fail"][c] -= 1
                     if state["fail"][c] <= 0:
                         del state["fail"][c]
