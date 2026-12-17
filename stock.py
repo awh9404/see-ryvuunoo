@@ -2,11 +2,11 @@
 
 사용자 요청 (2026-12-15): 전세가율·아파트 수·평균 연식·연식 분포·평형 분포. 평형은 초소형/소형/중소형/중대형/대형에 평수를 함께 (국토부 구분 40/60/85/135㎡, 2026-12-17).
 - 아파트·주상복합만 센다 (입주물량 kapt.py와 같은 규칙, 임대 포함).
-- 연식은 단지 수 기준, 평형은 세대수 기준. 공시가격의 호별 전용면적(data/apt_area.csv, gongsi.py)을 먼저 쓴다.
+- 연식은 단지 수 기준, 평형은 세대수 기준. 공시가격의 호별 전용면적(apt_area.csv, gongsi.py)을 먼저 쓴다.
 - 공시가격에 없는 단지(새 단지·일부 임대)는 K-apt 평형을 쓴다. 60㎡ 이하가 한 칸이라, 같은 시·도에서 분양형태가 같은
   단지들의 비율로 40㎡를 나눈다. 빼 버리면 임대가 많이 빠져 서울 몇몇 구의 작은 평형이 4~12%p 적게 나온다.
 - 최근 단지는 면적별 세대수가 비어 있는 곳이 많다 → 평형 분포에서만 빼고, 몇 곳을 뺐는지 같이 내보낸다.
-- 분양권: 입주예정 자료(data/ipju_plan.csv)에서 아직 입주하지 않은 단지.
+- 분양권: 입주예정 자료(ipju_plan.csv, portal.py)에서 아직 입주하지 않은 단지.
 - 전세가율은 화면(grade.js)이 KB 자료에서 붙인다.
 
 자료는 입주물량 상태(cache/kapt.json)를 같이 쓴다. GitHub(kapt.yml)가 매일 밤 받고 내 PC는 복사만 해 온다.
@@ -19,13 +19,14 @@ from datetime import date
 import gongsi
 import kapt
 import molit
+import portal
 
 
 def presale(today: date, names: dict[str, str]) -> dict[str, int]:
     """시군구코드 → 아직 입주하지 않은 분양 단지 수 (임대만 있는 단지는 분양권이 없으니 뺀다)."""
     import csv
     try:
-        with kapt.PLAN_CSV.open(encoding="utf-8-sig") as f:
+        with portal.path("plan").open(encoding="utf-8-sig") as f:
             rows = [r for r in csv.DictReader(f) if "분양" in (r.get("사업유형") or "")]
     except OSError:
         return {}

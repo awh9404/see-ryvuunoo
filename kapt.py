@@ -29,6 +29,8 @@ import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 
+import portal
+
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "kapt.json"
 # GitHub Actions(kapt.yml)가 매일 받아 두는 곳. 내 PC 서버는 여기서 복사만 해 온다 (하루 한도를 같이 쓰지 않게)
@@ -173,7 +175,7 @@ def gave_up(state: dict) -> set[str]:
 
 def todo(state: dict) -> list[str]:
     """받을 단지: ① AREA_FIRST 시·도(안 받은 곳 + 면적 없이 받은 곳) ② 나머지 안 받은 단지 (입주물량)
-    ③ 면적 없이 받은 아파트 중 공시가격 자료(data/apt_area.csv)에도 없는 곳 (급지 탭 평형 분포에 꼭 필요)
+    ③ 면적 없이 받은 아파트 중 공시가격 자료(apt_area.csv)에도 없는 곳 (급지 탭 평형 분포에 꼭 필요)
     ④ 나머지 면적 없이 받은 단지. 각각 실패가 적은 것부터, 포기한 단지는 뺌."""
     import gongsi   # gongsi가 kapt를 쓰므로 여기서 부른다
     have = gongsi.load()
@@ -273,7 +275,6 @@ def monthly(state: dict) -> dict[str, dict[str, int]]:
 
 
 # ── 화면용: 실적(K-apt) + 앞으로 2년 예정(한국부동산원·R114 입주예정물량) ─────────────
-PLAN_CSV = ROOT / "data" / "ipju_plan.csv"   # data.go.kr 15111714 (반기마다 새 파일)
 FROM_YEAR = 2005        # 그 전은 재건축으로 없어진 옛 단지가 K-apt에 없어 적게 나온다
 PLAN_LAG = 3            # 예정 자료는 이번 달 3달 전부터 (그 전 달은 K-apt 실적이 채운다)
 
@@ -306,11 +307,11 @@ def now_address(addr: str) -> str:
     return " ".join(w)
 
 
-def load_plan(names: dict[str, str]) -> list[dict]:
+def load_plan(names: dict[str, str], path: Path | None = None) -> list[dict]:
     """입주예정 CSV → [{sgg, ym, n, name}] (도시형생활주택·입주월 미정은 뺀다)."""
     import csv
     try:
-        f = PLAN_CSV.open(encoding="utf-8-sig")
+        f = (path or portal.path("plan")).open(encoding="utf-8-sig")   # data.go.kr 15111714 (반기마다 새 파일, portal.py)
     except OSError:
         return []
     by_name = sorted(((v, k) for k, v in names.items()), key=lambda x: -len(x[0]))
@@ -402,7 +403,7 @@ def output(state: dict, plan: list[dict] | None = None, today: date | None = Non
     years = range(FROM_YEAR, last + 1)
     series = {p: {"from": FROM_YEAR, "actual": [a.get(y, 0) for y in years], "plan": [b.get(y, 0) for y in years]}
               for p, (a, b) in sums.items() if members[p] <= done}
-    return {"series": series, "progress": progress(state), "plan_file": PLAN_CSV.name if plan else None,
+    return {"series": series, "progress": progress(state), "plan_file": portal.path("plan").name if plan else None,
             "plan_until": max((p["ym"] for p in plan), default=None)}
 
 
@@ -455,6 +456,7 @@ def refresh_in_background(hours: float = 6) -> None:
 
     def run():
         try:
+            portal.mirror()          # 입주예정·공시가격 파일 새 판
             local = load_cache()
             remote = mirror()
             s = remote if newer(remote, local) else local
@@ -475,6 +477,7 @@ if __name__ == "__main__":
         key = json.loads((ROOT / "config.json").read_text(encoding="utf-8")).get("datagokr_trade_key", "")
     if not key:
         raise SystemExit("data.go.kr 키가 없습니다")
+    portal.mirror()   # 공시가격에 있는 단지는 면적을 급히 안 받아도 되므로 최신 판을 먼저
     s = update(key, load_cache(), save=save_cache, deadline_s=float(os.environ.get("KAPT_DEADLINE_S", 6 * 3600)),
                log=lambda m: print(f"[{datetime.now():%H:%M:%S}] {m}", flush=True))
     print(json.dumps(progress(s), ensure_ascii=False))

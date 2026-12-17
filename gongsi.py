@@ -3,8 +3,8 @@
 급지 탭 '평형 분포'를 국토부 구분 40/60/85/135㎡로 나누는 데 쓴다 (사용자 결정 2026-12-17).
 K-apt는 60㎡ 이하를 한 칸으로만 주고, 잘못 적힌 단지(분양면적으로 적음)도 있어서 공시가격 쪽을 먼저 쓴다.
 
-해마다 10월에 새 파일이 나온다 (data.go.kr 3073746, 약 155MB). 내려받아서:
-    python gongsi.py <받은 zip>
+해마다 10월에 새 파일이 나온다 (data.go.kr 3073746, 약 155MB). portal.py가 매주 확인해서 알아서 받는다.
+손으로 할 때: python gongsi.py <받은 zip>  (data/files.json의 판도 고친다)
 단지코드가 서로 달라 동·이름·세대수로 짝을 맞춘다. 애매한 짝은 버린다
 (2026-12-17 확인: 평형을 아는 K-apt 단지와 비교해 97%가 일치. 이름만 비슷하고 세대수가 다른 짝은 절반 이상 틀려서 안 쓴다).
 """
@@ -19,6 +19,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import kapt
+import portal
 
 OUT = Path(__file__).resolve().parent / "data" / "apt_area.csv"
 LIMITS = (40, 60, 85, 135)
@@ -107,17 +108,22 @@ def match(codes: dict[str, str], info: dict[str, dict], houses: list[tuple[str, 
 
 def load() -> dict[str, list[int]]:
     try:
-        with OUT.open(encoding="utf-8") as f:
+        with portal.path("area").open(encoding="utf-8") as f:
             return {r[0]: [int(x) for x in r[1:6]] for r in csv.reader(f) if len(r) == 6 and r[1].isdigit()}
     except OSError:
         return {}
 
 
+def to_csv(found: dict[str, list[int]]) -> str:
+    f = io.StringIO(newline="")
+    w = csv.writer(f, lineterminator="\n")
+    w.writerow(["단지코드", "40이하", "60이하", "85이하", "135이하", "135초과"])
+    w.writerows([c, *v] for c, v in sorted(found.items()))
+    return f.getvalue()
+
+
 if __name__ == "__main__":
     state = kapt.load_cache()
     found = match(state["codes"], state["info"], read(sys.argv[1]))
-    with OUT.open("w", encoding="utf-8", newline="") as f:
-        w = csv.writer(f, lineterminator="\n")
-        w.writerow(["단지코드", "40이하", "60이하", "85이하", "135이하", "135초과"])
-        w.writerows([c, *v] for c, v in sorted(found.items()))
+    OUT.write_text(to_csv(found), encoding="utf-8", newline="")
     print(f"K-apt 단지 {len(state['info']):,}곳 중 {len(found):,}곳의 전용면적 구성을 저장했습니다: {OUT.name}")

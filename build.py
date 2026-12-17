@@ -20,6 +20,7 @@ import kapt
 import kb
 import molit
 import permits
+import portal
 import recent
 import school
 import stock
@@ -133,6 +134,8 @@ def main() -> int:
         print(f"[학군 실패] 학군 화면 자료를 만들지 못했습니다 ({type(e).__name__}). 다른 탭은 그대로 배포합니다.")
     # 입주물량(멀티차트 막대): 단지 받기는 kapt.yml(매일)이 맡고, 여기서는 화면용으로만 바꾼다. 실패해도 다른 화면은 그대로.
     kst = None
+    if os.environ.get("GITHUB_ACTIONS"):
+        portal.mirror()   # 입주예정·공시가격 파일 새 판 (files.yml이 매주 확인)
     try:
         kst = kapt.mirror() if os.environ.get("GITHUB_ACTIONS") else kapt.load_cache()
         if kst:

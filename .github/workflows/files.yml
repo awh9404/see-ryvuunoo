@@ -1,0 +1,57 @@
+# 공공데이터포털에 파일로만 나오는 두 자료의 새 판을 매주 확인한다 (portal.py).
+# - 입주예정 단지(반기), 공동주택 공시가격(매년 10월). 새 판이 있을 때만 받고, 이상하면 쓰던 파일을 그대로 둔다.
+# - 결과는 files-data 브랜치에 저장한다. 사이트 갱신(pages.yml)·입주물량 받기(kapt.yml)·내 PC 서버가 여기서 가져간다.
+# - 못 받거나 파일이 이상하면 이 작업이 실패로 끝난다 (사이트는 쓰던 자료로 그대로 나온다).
+name: 입주예정·공시가격 새 파일 확인
+
+on:
+  schedule:
+    - cron: "37 19 * * 0"   # 매주 월요일 04:37 (한국시간) — 07:00 사이트 갱신 전에
+  workflow_dispatch:         # Actions 탭에서 수동 실행
+    inputs:
+      force:
+        description: "새 판이 아니어도 받아서 검사해 보기 (시험용)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write            # files-data 브랜치에 결과 저장
+
+concurrency:
+  group: files
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TZ: Asia/Seoul
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 지난번까지 받은 것 가져오기
+        run: |
+          mkdir -p cache/files
+          if git fetch --depth=1 origin files-data; then
+            git archive FETCH_HEAD | tar -x -C cache/files
+          else
+            echo "처음 실행: 저장된 자료 없음"
+          fi
+      - name: 새 판 확인하고 받기
+        env:
+          FORCE: ${{ inputs.force && '1' || '0' }}
+        run: python -u portal.py
+      - name: 결과를 files-data 브랜치에 저장
+        if: always() && hashFiles('cache/files/files.json') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd cache/files
+          git init -q -b files-data
+          git add -- *.json *.csv 2>/dev/null || git add -- *.json
+          git -c user.name="github-actions[bot]" -c user.email="41898283+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "입주예정·공시가격 파일 확인"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" files-data

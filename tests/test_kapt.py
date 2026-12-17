@@ -4,6 +4,7 @@ from datetime import date
 from unittest import mock
 
 import kapt
+import portal
 
 
 def ok_body(item):
@@ -109,7 +110,7 @@ class OutputTest(unittest.TestCase):
     def test_every_planned_complex_finds_its_region(self):   # 하나라도 못 찾으면 예정 물량이 말없이 빠진다
         import csv
         names = [v + " " for v in kapt.load_names().values()]
-        with kapt.PLAN_CSV.open(encoding="utf-8-sig") as f:
+        with (portal.DATA / "ipju_plan.csv").open(encoding="utf-8-sig") as f:
             lost = [r["주소"] for r in csv.DictReader(f) if not any(kapt.now_address(r["주소"]).startswith(v) for v in names)]
         self.assertEqual(lost, [])
 
