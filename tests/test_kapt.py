@@ -242,7 +242,8 @@ class UpdateTest(unittest.TestCase):
         state = kapt.empty_state()
         state.update(list_at="2026-11-01", codes={f"C{i}": "1" for i in range(100)},
                      info={f"C{i}": {} for i in range(100)})
-        with mock.patch.object(kapt, "fetch_list", return_value={"C1": "1"}):
+        with mock.patch.object(kapt, "fetch_list", return_value={"C1": "1"}), \
+                mock.patch.object(kapt, "_get", side_effect=kapt.LimitReached("한도")):   # 실제 서버에 접속하지 않게
             s = kapt.update("k", state, today=date(2026, 12, 8), log=lambda m: None)
         self.assertEqual(len(s["codes"]), 100)
 
