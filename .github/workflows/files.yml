@@ -32,6 +32,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: XML을 안전하게 읽는 도구 설치   # 지역 이름표를 읽는 molit.py가 쓴다
+        run: pip install defusedxml==0.7.1
       - name: 지난번까지 받은 것 가져오기
         run: |
           mkdir -p cache/files
