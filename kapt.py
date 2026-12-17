@@ -9,6 +9,7 @@
   · 자료에 잡히는 단지는 작아도 넣고, 자료에 없는 단지를 따로 채우지는 않는다
   · 세대수는 '세대수(kaptdaCnt)'를 먼저 쓰고, 0이면 '호수(hoCnt)'를 쓴다
     (최근 대단지는 세대수 칸이 비어 있는 곳이 많다. 호수에는 상가·오피스텔이 섞일 수 있어 두 번째로만 쓴다)
+    원본이 같은 세대를 두 번 더한 단지는 호수로 바로잡는다 (households 참고)
   · 사용승인일의 달로 묶는다 (실제 입주보다 0~2달 이를 수 있다)
 
 단지 정보 API는 하루 5,000번까지라 처음 전국을 받는 데 며칠 걸린다.
@@ -106,8 +107,30 @@ def _num(v) -> int:
 
 
 def households(rec: dict) -> int:
-    """세대수 칸을 먼저, 0이면 호수 칸."""
-    return _num(rec.get("da")) or _num(rec.get("ho"))
+    """세대수 칸을 먼저, 0이면 호수 칸.
+    2026-12-16 무렵부터 K-apt가 같은 세대를 평형 칸 두 곳에 넣고 그 합을 세대수로 주는 단지가 많다
+    (예: 1,120세대 → [0, 1120, 1120, 0] = 2,240). 그런 단지는 호수로 바로잡는다.
+    호수가 제일 큰 평형 칸보다 훨씬 적으면 호수 쪽이 틀린 것이라 쓰지 않는다."""
+    da, ho = _num(rec.get("da")), _num(rec.get("ho"))
+    area = rec.get("area") or []
+    top = max(area, default=0)
+    if da > ho > 0 and da == sum(area) and sum(x > 0 for x in area) >= 2 and ho >= top * 0.9:
+        return max(ho, top)
+    return da or ho or sum(area)
+
+
+def areas(rec: dict) -> list[int] | None:
+    """평형별 세대수 [~60, ~85, ~135, 135㎡ 초과]. 합이 세대수와 안 맞으면 바로잡고, 못 바로잡으면 None.
+    원본이 두 번 넣은 세대는 늘 뒤쪽(큰 평형) 칸에 붙는다 → 작은 평형부터 더해 세대수가 되는 데까지만 쓴다.
+    (2026-12-17 확인: 84㎡ 실거래가 있는 단지 370곳 중 368곳, 전용면적 합계로 본 90곳 모두와 맞음)"""
+    area, n = rec.get("area") or [], households(rec)
+    near = lambda s: abs(s - n) <= max(3, n * 0.03)
+    if not any(area) or near(sum(area)):
+        return list(area) if any(area) else None
+    for i in range(1, len(area)):
+        if near(sum(area[:i])):
+            return area[:i] + [0] * (len(area) - i)
+    return None
 
 
 def pick(item: dict) -> dict:
@@ -150,10 +173,14 @@ def gave_up(state: dict) -> set[str]:
 
 def todo(state: dict) -> list[str]:
     """받을 단지: ① AREA_FIRST 시·도(안 받은 곳 + 면적 없이 받은 곳) ② 나머지 안 받은 단지 (입주물량)
-    ③ 나머지 면적 없이 받은 단지 (급지 탭 평형 분포, 전국). 각각 실패가 적은 것부터, 포기한 단지는 뺌."""
+    ③ 면적 없이 받은 아파트 중 공시가격 자료(data/apt_area.csv)에도 없는 곳 (급지 탭 평형 분포에 꼭 필요)
+    ④ 나머지 면적 없이 받은 단지. 각각 실패가 적은 것부터, 포기한 단지는 뺌."""
+    import gongsi   # gongsi가 kapt를 쓰므로 여기서 부른다
+    have = gongsi.load()
     skip, info = gave_up(state), state["info"]
     left = [c for c in state["codes"] if "area" not in info.get(c, {}) and c not in skip]
-    rank = lambda c: 0 if str(state["codes"][c]).startswith(AREA_FIRST) else 1 if c not in info else 2  # noqa: E731
+    rank = lambda c: 0 if str(state["codes"][c]).startswith(AREA_FIRST) else 1 if c not in info \
+        else 2 if c not in have and info[c].get("kind") in KINDS else 3  # noqa: E731
     return sorted(left, key=lambda c: (rank(c), state["fail"].get(c, 0)))
 
 
@@ -257,6 +284,28 @@ def load_names() -> dict[str, str]:
     return molit.load_codes()
 
 
+# 2026 행정구역 개편: 예정 자료는 옛 이름으로 적혀 있다 → 새 이름으로 바꿔서 지역을 찾는다
+YEONGJONG = {"중산동", "운남동", "운서동", "운북동", "을왕동", "남북동", "덕교동", "무의동"}                # 옛 인천 중구 → 영종구 (나머지는 제물포구)
+GEOMDAN = {"금곡동", "당하동", "대곡동", "마전동", "백석동", "불로동", "오류동", "왕길동", "원당동"}        # 옛 인천 서구 → 검단구 (나머지는 서해구)
+
+
+def now_address(addr: str) -> str:
+    w = addr.split()
+    if len(w) < 2:
+        return addr
+    if w[0] in ("광주광역시", "전라남도"):
+        w[0] = "전남광주통합특별시"
+    elif w[0] == "인천광역시":
+        dong = w[2] if len(w) > 2 else ""
+        if w[1] == "동구":
+            w[1] = "제물포구"
+        elif w[1] == "중구":
+            w[1] = "영종구" if dong in YEONGJONG else "제물포구"
+        elif w[1] == "서구":
+            w[1] = "검단구" if dong in GEOMDAN else "서해구"
+    return " ".join(w)
+
+
 def load_plan(names: dict[str, str]) -> list[dict]:
     """입주예정 CSV → [{sgg, ym, n, name}] (도시형생활주택·입주월 미정은 뺀다)."""
     import csv
@@ -268,7 +317,7 @@ def load_plan(names: dict[str, str]) -> list[dict]:
     out = []
     with f:
         for r in csv.DictReader(f):
-            ym, name, addr = (r.get("입주예정월") or "").strip(), (r.get("아파트명") or "").strip(), r.get("주소") or ""
+            ym, name, addr = (r.get("입주예정월") or "").strip(), (r.get("아파트명") or "").strip(), now_address(r.get("주소") or "")
             n = _num(r.get("세대수"))
             if "도시형" in name or len(ym) != 7 or ym.endswith("-00") or not n:
                 continue

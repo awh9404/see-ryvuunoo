@@ -1,8 +1,10 @@
 """급지 탭의 '아파트 구성' 표: 구·군마다 아파트 수, 평균 연식, 노후도, 평형 분포 (공동주택관리정보 K-apt).
 
-사용자 요청 (2026-12-15): 전세가율·아파트 수·평균 연식·연식 분포·평형 분포. 평형은 소형/중소형/중형/대형에 평수를 함께.
+사용자 요청 (2026-12-15): 전세가율·아파트 수·평균 연식·연식 분포·평형 분포. 평형은 초소형/소형/중소형/중대형/대형에 평수를 함께 (국토부 구분 40/60/85/135㎡, 2026-12-17).
 - 아파트·주상복합만 센다 (입주물량 kapt.py와 같은 규칙, 임대 포함).
-- 연식은 단지 수 기준, 평형은 세대수 기준 (K-apt가 전용면적 60·85·135㎡로 나눠 준다).
+- 연식은 단지 수 기준, 평형은 세대수 기준. 공시가격의 호별 전용면적(data/apt_area.csv, gongsi.py)을 먼저 쓴다.
+- 공시가격에 없는 단지(새 단지·일부 임대)는 K-apt 평형을 쓴다. 60㎡ 이하가 한 칸이라, 같은 시·도에서 분양형태가 같은
+  단지들의 비율로 40㎡를 나눈다. 빼 버리면 임대가 많이 빠져 서울 몇몇 구의 작은 평형이 4~12%p 적게 나온다.
 - 최근 단지는 면적별 세대수가 비어 있는 곳이 많다 → 평형 분포에서만 빼고, 몇 곳을 뺐는지 같이 내보낸다.
 - 분양권: 입주예정 자료(data/ipju_plan.csv)에서 아직 입주하지 않은 단지.
 - 전세가율은 화면(grade.js)이 KB 자료에서 붙인다.
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import gongsi
 import kapt
 import molit
 
@@ -34,22 +37,40 @@ def presale(today: date, names: dict[str, str]) -> dict[str, int]:
     return out
 
 
-def output(apts: dict | None, today: date | None = None, plan: dict[str, int] | None = None) -> dict:
+def split40(known: dict[tuple, list[int]], sido: str, sale: str, n: int) -> int:
+    """60㎡ 이하 n세대 중 40㎡ 이하로 볼 세대수. known: (시도, 분양형태) → [40㎡ 이하, 60㎡ 이하] 세대수."""
+    for key in ((sido, sale), ("", sale), ("", "")):
+        a, b = known.get(key, (0, 0))
+        if b >= 1000:
+            return round(n * a / b)
+    return 0
+
+
+def output(apts: dict | None, today: date | None = None, plan: dict[str, int] | None = None,
+           houses: dict[str, list[int]] | None = None) -> dict:
     """화면용 {지역경로: 건수들}. 화면에서 여러 시군구를 더할 수 있게 비율이 아니라 건수로 준다.
     n 완공 단지, age 연식 합, ages [10년 이하, 11~20, 21~30, 30년 초과] 단지 수, plan 분양권 단지 수,
-    area [~60, ~85, ~135, 135㎡ 초과] 세대수, noarea 면적 정보가 빈 단지,
-    wait 면적을 아직 못 받은 단지, left 단지 정보를 아예 못 받은 단지.
-    apts: 입주물량 상태(cache/kapt.json)"""
+    area [~40, ~60, ~85, ~135, 135㎡ 초과] 세대수, guess 그중 40㎡ 경계를 비율로 나눈 단지,
+    noarea 면적 정보가 비었거나 세대수와 안 맞는 단지, wait 면적을 아직 못 받은 단지, left 단지 정보를 아예 못 받은 단지.
+    apts: 입주물량 상태(cache/kapt.json), houses: 단지코드 → 공시가격 평형 5칸"""
     today = today or date.today()
     names = molit.load_codes()
     plan = presale(today, names) if plan is None else plan
+    houses = gongsi.load() if houses is None else houses
     listed, info, out = (apts or {}).get("codes", {}), (apts or {}).get("info", {}), {}
+    known: dict[tuple, list[int]] = {}
+    for c, v in houses.items():
+        if c in info:
+            for key in ((str(listed.get(c, ""))[:2], info[c].get("sale", "")), ("", info[c].get("sale", "")), ("", "")):
+                k = known.setdefault(key, [0, 0])
+                k[0] += v[0]
+                k[1] += v[0] + v[1]
     for c, bjd in listed.items():
         sgg = str(bjd)[:5]
         if sgg not in names:
             continue
         path = "/".join(molit.region_path(names[sgg]))
-        d = out.setdefault(path, {"n": 0, "age": 0, "ages": [0] * 4, "plan": 0, "area": [0] * 4, "noarea": 0, "wait": 0, "left": 0, "_s": set()})
+        d = out.setdefault(path, {"n": 0, "age": 0, "ages": [0] * 4, "plan": 0, "area": [0] * 5, "guess": 0, "noarea": 0, "wait": 0, "left": 0, "_s": set()})
         if sgg not in d["_s"]:
             d["_s"].add(sgg)
             d["plan"] += plan.get(sgg, 0)
@@ -64,10 +85,14 @@ def output(apts: dict | None, today: date | None = None, plan: dict[str, int] | 
         d["n"] += 1
         d["age"] += age
         d["ages"][0 if age <= 10 else 1 if age <= 20 else 2 if age <= 30 else 3] += 1
-        if "area" not in rec:
+        if c in houses:
+            d["area"] = [a + b for a, b in zip(d["area"], houses[c])]
+        elif "area" not in rec:
             d["wait"] += 1
-        elif any(rec["area"]):
-            d["area"] = [a + b for a, b in zip(d["area"], rec["area"])]
+        elif area := kapt.areas(rec):
+            tiny = split40(known, sgg[:2], rec.get("sale", ""), area[0])
+            d["area"] = [a + b for a, b in zip(d["area"], [tiny, area[0] - tiny, *area[1:]])]
+            d["guess"] += area[0] > 0
         else:
             d["noarea"] += 1
     for d in out.values():

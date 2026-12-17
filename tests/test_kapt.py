@@ -30,6 +30,29 @@ class CountTest(unittest.TestCase):
         self.assertEqual(kapt.households({"da": 450, "ho": 546}), 450)   # 호수에 상가가 섞인 단지
         self.assertEqual(kapt.households({"da": 0, "ho": 4470}), 4470)   # 세대수 칸이 빈 대단지
 
+    def test_households_counted_twice_in_source(self):
+        h = lambda da, ho, *area: kapt.households({"da": da, "ho": ho, "area": list(area)})
+        self.assertEqual(h(2240, 1120, 0, 1120, 1120, 0), 1120)    # 전주 효천 우미린: 같은 세대가 두 칸에
+        self.assertEqual(h(1216, 608, 608, 540, 68, 0), 608)       # 세운센트럴2단지
+        self.assertEqual(h(1665, 829, 836, 829, 0, 0), 836)        # 호수가 제일 큰 칸보다 조금 적으면 그 칸
+        self.assertEqual(h(160, 13, 160, 0, 0, 0), 160)            # 호수 칸이 틀린 단지는 세대수 그대로
+        self.assertEqual(h(297, 150, 297, 0, 0, 0), 297)           # 한 칸뿐이면 겹칠 수 없다
+        self.assertEqual(h(700, 700, 300, 400, 0, 0), 700)
+        self.assertEqual(h(0, 0, 47, 72, 4, 0), 123)               # 세대수·호수가 다 비면 평형 합
+        self.assertEqual(kapt.households({"da": 1034, "ho": 1030}), 1034)   # 평형을 아직 안 받은 단지
+
+    def test_areas_drops_repeated_bands(self):
+        f = lambda da, ho, *area: kapt.areas({"da": da, "ho": ho, "area": list(area)})
+        self.assertEqual(f(700, 700, 300, 400, 0, 0), [300, 400, 0, 0])        # 멀쩡한 단지는 그대로
+        self.assertEqual(f(2240, 1120, 0, 1120, 1120, 0), [0, 1120, 0, 0])     # 작은 평형부터 세대수만큼만
+        self.assertEqual(f(1434, 826, 218, 608, 608, 0), [218, 608, 0, 0])
+        self.assertEqual(f(1216, 608, 608, 540, 68, 0), [608, 0, 0, 0])
+        self.assertEqual(f(1120, 1120, 0, 1120, 1120, 0), [0, 1120, 0, 0])     # 세대수는 맞고 평형만 겹친 단지
+        self.assertIsNone(f(1268, 1121, 913, 355, 0, 0))                       # 어떻게 해도 안 맞으면 쓰지 않는다
+        self.assertIsNone(f(500, 500, 200, 0, 0, 0))                           # 평형이 일부만 있는 단지
+        self.assertIsNone(f(500, 500, 0, 0, 0, 0))
+        self.assertIsNone(kapt.areas({"da": 500, "ho": 500}))
+
     def test_monthly_rules(self):
         state = {"codes": {}, "info": {
             "A": {"bjd": "2626010800", "use": "20231129", "da": 0, "ho": 4470, "kind": "아파트", "sale": "혼합"},
@@ -75,6 +98,20 @@ class OutputTest(unittest.TestCase):
                 "OLD": {"bjd": "2635010100", "use": "20230510", "da": 100, "kind": "아파트", "name": "가"}}
         o = self.out(self.state(info, codes={"A": "2635010100"}), [])["series"]
         self.assertEqual(o["부산광역시/해운대구"]["actual"][2023 - kapt.FROM_YEAR], 100)
+
+    def test_plan_address_uses_new_region_names(self):   # 2026 행정구역 개편 전 이름으로 적힌 예정 자료
+        for old, new in {"광주광역시 광산구 산월동 산 22-0": "전남광주통합특별시 광산구 ", "전라남도 여수시 웅천동 1": "전남광주통합특별시 여수시 ",
+                         "인천광역시 동구 송림동 31-3": "인천광역시 제물포구 ", "인천광역시 중구 사동 1": "인천광역시 제물포구 ",
+                         "인천광역시 중구 운서동 1": "인천광역시 영종구 ", "인천광역시 서구 마전동 0-0": "인천광역시 검단구 ",
+                         "인천광역시 서구 석남동 1": "인천광역시 서해구 ", "부산광역시 동구 범일동 1": "부산광역시 동구 "}.items():
+            self.assertTrue(kapt.now_address(old).startswith(new), old)
+
+    def test_every_planned_complex_finds_its_region(self):   # 하나라도 못 찾으면 예정 물량이 말없이 빠진다
+        import csv
+        names = [v + " " for v in kapt.load_names().values()]
+        with kapt.PLAN_CSV.open(encoding="utf-8-sig") as f:
+            lost = [r["주소"] for r in csv.DictReader(f) if not any(kapt.now_address(r["주소"]).startswith(v) for v in names)]
+        self.assertEqual(lost, [])
 
     def test_plan_skips_complex_already_in_kapt(self):
         s = self.state({"A": {"bjd": "2635010100", "use": "20260929", "da": 1067, "ho": 1067, "kind": "아파트",
@@ -227,6 +264,12 @@ class AreaTest(unittest.TestCase):
 
     def test_daegu_area_first_then_missing(self):
         self.assertEqual(kapt.todo(self.state()), ["대구옛", "대구새", "부산", "서울옛"])   # 대구 → 입주물량 → 나머지 평형
+
+    def test_area_missing_from_public_price_first(self):
+        s = dict(kapt.empty_state(), codes={c: "1111010100" for c in "abcd"},
+                 info={"a": {"kind": "아파트"}, "b": {"kind": "아파트"}, "c": {"kind": "연립주택"}})
+        with mock.patch("gongsi.load", return_value={"a": [1, 0, 0, 0, 0]}):
+            self.assertEqual(kapt.todo(s), ["d", "b", "a", "c"])   # 새 단지 → 공시가격에 없는 아파트 → 나머지
 
     def test_area_saved_and_old_info_kept_on_failure(self):
         item = {"item": {"kaptName": "새", "kaptMparea60": 3.0, "kaptMparea85": None, "kaptMparea136": "1"}}

@@ -37,19 +37,19 @@ function grdMean(dongs) {
   return n ? sum / n : -1;
 }
 
-// 평형 이름 (전용면적 60·85·135㎡ 경계를 공급 평수로)
-const GRD_AREA = [["소형", "25평 이하", "전용 60㎡ 이하"], ["중소형", "26~34평", "전용 60~85㎡"],
-  ["중형", "35~54평", "전용 85~135㎡"], ["대형", "55평 이상", "전용 135㎡ 초과"]];
+// 평형 이름: 국토부 구분 40/60/85/135㎡ (2026-12-17 사용자), 괄호는 공급 평수
+const GRD_AREA = [["초소형", "17평 이하", "전용 40㎡ 이하"], ["소형", "18~25평", "전용 40~60㎡"], ["중소형", "26~34평", "전용 60~85㎡"],
+  ["중대형", "35~54평", "전용 85~135㎡"], ["대형", "55평 이상", "전용 135㎡ 초과"]];
 const GRD_AREA_MIN = 0.9;   // 평형 정보를 이만큼은 받아야 비율을 보여준다 (일부만으로 낸 비율은 틀리므로)
 const GRD_APT_MIN = 0.7;    // 단지 정보를 이만큼은 받아야 아파트 수·연식을 보여준다
 const GRD_AGE = ["분양권", "10년 이하", "11~20년", "21~30년", "30년 초과"];
 
 // 고른 지역 아래 시·군·구의 건수를 모두 더한다 (구가 있는 시도 한 줄로)
 function grdStockOf(key) {
-  const p = grdPath(key), sum = { n: 0, age: 0, ages: [0, 0, 0, 0], plan: 0, area: [0, 0, 0, 0], noarea: 0, wait: 0, left: 0 };
+  const p = grdPath(key), sum = { n: 0, age: 0, ages: [0, 0, 0, 0], plan: 0, area: [0, 0, 0, 0, 0], guess: 0, noarea: 0, wait: 0, left: 0 };
   for (const [path, d] of Object.entries(GRD.data.stock || {})) {
     if (path !== p && !path.startsWith(p + "/")) continue;
-    for (const k of ["n", "age", "plan", "noarea", "wait", "left"]) sum[k] += d[k];
+    for (const k of ["n", "age", "plan", "guess", "noarea", "wait", "left"]) sum[k] += d[k];
     for (const k of ["ages", "area"]) d[k].forEach((v, i) => { sum[k][i] += v; });
   }
   return sum.n + sum.left ? sum : null;
@@ -74,26 +74,28 @@ function grdStock(regions) {
   const sum = (a) => a.reduce((x, y) => x + y, 0);
   box.innerHTML = `<table class="grd-s"><thead><tr><th rowspan="2" scope="col">구·군</th><th rowspan="2" scope="col">전세가율</th>` +
     `<th rowspan="2" scope="col">아파트 수</th><th rowspan="2" scope="col">평균 연식</th>` +
-    `<th colspan="5" scope="colgroup">연식 분포 (노후도)</th><th colspan="4" scope="colgroup">평형 분포</th></tr><tr>` +
+    `<th colspan="5" scope="colgroup">연식 분포 (노후도)</th><th colspan="5" scope="colgroup">평형 분포</th></tr><tr>` +
     GRD_AGE.map((x) => `<th scope="col">${x}</th>`).join("") +
     GRD_AREA.map(([a, b, c]) => `<th scope="col" title="${c}">${a}<br><small>(${b})</small></th>`).join("") + "</tr></thead><tbody>" +
     rows.map(({ r, d, ratio }) => {
       const all = d.n + d.plan, hh = sum(d.area);
       if (!d.n || d.n / (d.n + d.left) < GRD_APT_MIN) {
         return `<tr><th scope="row">${esc(reName(r))}</th><td>${ratio ? Math.round(ratio[0]) + "%" : "-"}</td>` +
-          `<td colspan="11" class="grd-wait">단지 정보 받는 중 (${d.n.toLocaleString("ko-KR")} / ${(d.n + d.left).toLocaleString("ko-KR")}곳)</td></tr>`;
+          `<td colspan="12" class="grd-wait">단지 정보 받는 중 (${d.n.toLocaleString("ko-KR")} / ${(d.n + d.left).toLocaleString("ko-KR")}곳)</td></tr>`;
       }
       return `<tr><th scope="row">${esc(reName(r))}</th><td>${ratio ? Math.round(ratio[0]) + "%" : "-"}</td>` +
         `<td title="완공 ${d.n}곳 + 분양권 ${d.plan}곳">${all.toLocaleString("ko-KR")}</td><td>${Math.round(d.age / d.n)}년</td>` +
         [d.plan, ...d.ages].map((v) => cell(v, all, "#e0525e", "곳")).join("") +
         (d.wait <= d.n * (1 - GRD_AREA_MIN) ? d.area.map((v) => cell(v, hh, "#7b61d1", "세대")).join("")
-          : `<td colspan="4" class="grd-wait">받는 중 (${(d.n - d.wait).toLocaleString("ko-KR")} / ${d.n.toLocaleString("ko-KR")}곳)</td>`) + "</tr>";
+          : `<td colspan="5" class="grd-wait">받는 중 (${(d.n - d.wait).toLocaleString("ko-KR")} / ${d.n.toLocaleString("ko-KR")}곳)</td>`) + "</tr>";
     }).join("") + "</tbody></table>";
   const ym = rows.map((x) => x.ratio?.[1]).filter(Boolean).sort().pop();
-  const no = sum(rows.map((x) => x.d.noarea)), wait = sum(rows.map((x) => x.d.wait)), left = sum(rows.map((x) => x.d.left)), n = sum(rows.map((x) => x.d.n));
+  const no = sum(rows.map((x) => x.d.noarea)), guess = sum(rows.map((x) => x.d.guess)), wait = sum(rows.map((x) => x.d.wait)), left = sum(rows.map((x) => x.d.left)), n = sum(rows.map((x) => x.d.n));
   note.textContent = `전세가율은 KB부동산${ym ? ` ${ym.slice(0, 7).replace("-", ".")}` : ""} 값입니다. 아파트 수·평균 연식·연식 분포는 단지 수, 평형 분포는 세대수 기준입니다 (K-apt, 임대 포함).` +
+    " 평형은 국토교통부 공동주택 공시가격(2026.1.1)의 전용면적으로 나눴습니다." +
+    (guess ? ` 여기에 없는 ${guess.toLocaleString("ko-KR")}곳은 K-apt 평형을 쓰고, 40㎡ 경계만 비슷한 단지의 비율로 나눴습니다.` : "") +
     " 분양권은 아직 입주하지 않은 분양 단지입니다 (한국부동산원 입주예정)." +
-    (no && !wait ? ` 완공 ${n.toLocaleString("ko-KR")}곳 중 ${no.toLocaleString("ko-KR")}곳은 평형별 세대수가 자료에 없어 평형 분포에서 뺐습니다.` : "") +
+    (no ? ` 완공 ${n.toLocaleString("ko-KR")}곳 중 ${no.toLocaleString("ko-KR")}곳은 평형별 세대수가 자료에 없거나 전체 세대수와 안 맞아 평형 분포에서 뺐습니다.` : "") +
     (wait ? ` ${wait.toLocaleString("ko-KR")}곳은 평형 자료를 아직 받지 못했습니다.` : "") +
     (left ? ` 아직 받지 못한 단지 ${left.toLocaleString("ko-KR")}곳은 빠져 있습니다.` : "");
 }

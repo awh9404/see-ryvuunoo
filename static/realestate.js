@@ -450,7 +450,7 @@ function ipjuNote() {
     " 아파트·주상복합만, 분양·임대 모두 포함, 도시형생활주택 제외. K-apt에 없는 작은 단지는 빠지며, 재건축으로 없어진 옛 단지가 없어 2005년부터 보여줍니다." +
     (until ? ` 옅은 막대는 한국부동산원·부동산R114 입주예정물량(${until}까지)이 섞인 해입니다.` : "") +
     proper +
-    " 전국 단지는 매일 받는 중이라, 다 받은 지역부터 나옵니다.";
+    " K-apt 원본에 세대수가 두 번 더해진 단지는 호수로 바로잡았습니다.";
 }
 
 // 미래전망 탭 안내
@@ -680,6 +680,14 @@ async function reInit() {
           const last = parts.pop(), base = parts.length ? parts.join("/") + "/" : "";
           const hit = [last, last + "시", last.replace(/시$/, "")].map((x) => base + x).find((c) => q.series[c]);
           if (hit) data[r.key] = q.series[hit];
+        }
+        // 서울 강북14개구·강남11개구: 아래 구를 모두 더한다 (적정 공급에 쓰는 인구도 같이)
+        for (const g of re.data.regions.filter((r) => /개구$/.test(r.name))) {
+          const gu = re.data.regions.filter((r) => r.parent === g.key), list = gu.map((r) => data[r.key]);
+          if (!gu.length || list.some((d) => !d)) continue;
+          const sum = (k) => list[0][k].map((_, i) => list.reduce((a, d) => a + d[k][i], 0));
+          data[g.key] = { from: list[0].from, actual: sum("actual"), plan: sum("plan") };
+          if (re.pop && re.pop[g.key] == null && gu.every((r) => re.pop[r.key])) re.pop[g.key] = gu.reduce((a, r) => a + re.pop[r.key], 0);
         }
         re.data.series.ipju = { meta: { unit: "세대", source: "K-apt" }, data, plan_until: q.plan_until, plan_file: q.plan_file };
       }

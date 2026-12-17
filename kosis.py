@@ -220,6 +220,10 @@ def fetch_population(key: str) -> dict:
             out[f"{sido}/{name}"] = int(v)
     if not out:
         raise SourceError("주민등록인구: 자료가 비어 있음")
+    for sido in ("광주광역시", "전라남도"):   # 2026 통합으로 시·도 합계가 따로 안 나온다 → 시·군·구를 더한다
+        parts = [v for k, v in out.items() if k.count("/") == 1 and k.startswith(sido + "/")]
+        if sido not in out and parts:
+            out[sido] = sum(parts)
     return {"month": month, "data": out}
 
 
