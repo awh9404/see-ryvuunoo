@@ -1,0 +1,16 @@
+{
+ "area": {
+  "date": "20260101",
+  "file": "FILE_000000007709942",
+  "sha256": "64433e2b598cb0f5153aa9e69f39e0d225feecd7ff1321e911d6e1fffac3d719",
+  "got": "2026-12-17"
+ },
+ "checked": "2026-12-17",
+ "errors": [],
+ "plan": {
+  "date": "20260630",
+  "file": "FILE_000000007635480",
+  "sha256": "b3067ffb5c27b2e9dcc9fc32d17e6ca5610ce0eb92f42ee9592c6c05e1a7b060",
+  "got": "2026-12-17"
+ }
+}
