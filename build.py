@@ -75,7 +75,7 @@ def main() -> int:
     shutil.copytree(ROOT / "static", OUT)
     index = (OUT / "index.html").read_text(encoding="utf-8")
     index = index.replace('<script src="app.js" defer></script>',
-                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json"; window.STATIC_SCHOOL_URL = "school.json"; window.STATIC_GRADE_URL = "grade.json"; window.STATIC_RECENT_URL = "recent.json";</script>\n'
+                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json"; window.STATIC_SCHOOL_URL = "school.json"; window.STATIC_GRADE_URL = "grade.json"; window.STATIC_IPJU_URL = "ipju.json"; window.STATIC_RECENT_URL = "recent.json";</script>\n'
                           '<script src="app.js" defer></script>', 1)
     (OUT / "index.html").write_text(index, encoding="utf-8")
     (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
@@ -131,13 +131,24 @@ def main() -> int:
             print("학군 자료가 아직 없습니다 (school.yml이 받는 중)")
     except Exception as e:  # noqa: BLE001
         print(f"[학군 실패] 학군 화면 자료를 만들지 못했습니다 ({type(e).__name__}). 다른 탭은 그대로 배포합니다.")
+    # 입주물량(멀티차트 막대): 단지 받기는 kapt.yml(매일)이 맡고, 여기서는 화면용으로만 바꾼다. 실패해도 다른 화면은 그대로.
+    kst = None
+    try:
+        kst = kapt.mirror() if os.environ.get("GITHUB_ACTIONS") else kapt.load_cache()
+        if kst:
+            (OUT / "ipju.json").write_text(json.dumps(kapt.output(kst), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            print(f"입주물량 진행: {kapt.progress(kst)}")
+        else:
+            print("입주물량 자료가 아직 없습니다 (kapt.yml이 받는 중)")
+    except Exception as e:  # noqa: BLE001
+        print(f"[입주물량 실패] {type(e).__name__}. 다른 화면은 그대로 배포합니다.")
     # 급지(동별 급지표 + 아파트 구성): 받기는 grade.yml·kapt.yml(매일)이 맡고, 여기서는 화면용으로만 바꾼다. 실패해도 다른 탭은 그대로.
     try:
         on_github = os.environ.get("GITHUB_ACTIONS")
         gst = grade.mirror() if on_github else grade.load_cache()
         if gst:
             gout = grade.output(gst)
-            gout["stock"] = stock.output(kapt.mirror() if on_github else kapt.load_cache())
+            gout["stock"] = stock.output(kst)
             (OUT / "grade.json").write_text(json.dumps(gout, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
             print(f"급지표: 시군구 {len(gout['regions'])}곳")
         else:

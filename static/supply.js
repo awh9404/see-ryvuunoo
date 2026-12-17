@@ -55,6 +55,36 @@ const supVals = {
   },
 };
 
+// 적정 수요 = 주민등록인구(최신 달) × 0.5% (멀티차트의 적정 공급과 같은 값, ipjuProper). 차트 폭 전체에 가로 점선
+function supProperSet(key, n) {
+  const v = key && ipjuProper(key);
+  if (!v) return [];
+  const c = alpha(css("--ink"), 0.8);
+  return [{ type: "line", label: "적정 수요", data: Array(n).fill(v), proper: v, borderColor: c, backgroundColor: c, showLine: false, pointRadius: 0, pointHoverRadius: 0, order: 9 }];
+}
+const supProperLine = {
+  id: "supProperLine",
+  afterDatasetsDraw(chart) {
+    const ds = chart.data.datasets.find((d) => d.proper);
+    if (!ds) return;
+    const { ctx, chartArea: a } = chart, y = chart.scales.y.getPixelForValue(ds.proper);
+    ctx.save();
+    ctx.strokeStyle = ds.borderColor;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(a.left, y);
+    ctx.lineTo(a.right, y);
+    ctx.stroke();
+    ctx.restore();
+  },
+};
+function supProperNote(key) {
+  const v = key && ipjuProper(key);
+  return v ? ` 점선은 적정 수요(주민등록인구 ${re.popMonth ? re.popMonth.replace("-", ".") + " " : ""}` +
+    `${re.pop[key].toLocaleString("ko-KR")}명 × 0.5% = 연 ${v.toLocaleString("ko-KR")}세대)입니다.` : "";
+}
+
 function supOptions({ y1 = false } = {}) {
   const muted = css("--muted"), rule = css("--rule"), ink = css("--ink");
   const tick = (v) => (Math.abs(v) >= 1000 ? `${v / 1000}K` : v);
@@ -123,14 +153,14 @@ function supRender(key) {
   const lastN = Math.max(...Object.values(S).map((s) => s.last ?? -1));
   const lastD = reMonth(lastN);
   const ended = ["광주광역시", "전라남도"].includes(src);
-  if (G) { document.getElementById("re-note").textContent = "출처:" + supGuNote(isGu, G); return; }
+  if (G) { document.getElementById("re-note").textContent = "출처:" + supGuNote(isGu, G) + supProperNote(key); return; }
   document.getElementById("re-note").textContent =
     "출처: 국토교통부 주택건설 인허가실적·착공실적(아파트), 공동주택 분양실적(분양+임대+조합 합계, KOSIS). " +
     "분양 자료가 2013년부터 있어서 인허가·착공·분양 모두 2013년부터 보여줍니다. 인허가는 월별 누계에서 당월 값을 계산했습니다. " +
     `${lastD.slice(0, 4)}년은 ${+lastD.slice(5, 7)}월까지 합친 값입니다. ` +
     "국토부가 나중에 고친 값까지 반영된 최신 통계라, 처음 발표된 숫자를 모아 둔 사이트와는 일부 연도·월이 다를 수 있습니다." +
     (ended ? " 2026년 7월부터 광주·전남은 '전남광주'로 합쳐져 발표돼, 이 지역 값은 2026년 6월까지입니다." : "") +
-    supGuNote(isGu, G);
+    supGuNote(isGu, G) + supProperNote(src);
 }
 
 function supGuNote(isGu, G) {
@@ -159,7 +189,7 @@ function supYearly(S, G, key, isGu) {
   const rows = yearRows(y0, y1);
   // ① 차트 (구를 골랐으면 세움터 막대만 — 착공·분양은 시·도 자료라 섞지 않음)
   if (G) supGuChart(G, key);
-  else supStateChart(rows, y0, y1);
+  else supStateChart(rows, y0, y1, S.permit.src || S.start.src || S.sale.src);
   if (!isGu) supDiffTable(S, yearRows, lastY);
 }
 
@@ -168,14 +198,14 @@ function supGuChart([g0, gv], key) {
   const gy0 = Math.max(re.y0, SUP_FROM_YEAR, g0), gy1 = Math.min(re.y1, g0 + gv.length - 1);
   const years = []; for (let y = gy0; y <= gy1; y++) years.push(y);
   const sets = [{ type: "bar", label: "인허가(세움터)", data: years.map((y) => gv[y - g0] ?? null), backgroundColor: SUP_COLOR.permit,
-    borderColor: SUP_COLOR.permit, vals: supK, valColor: css("--ink"), maxBarThickness: 42 }];
+    borderColor: SUP_COLOR.permit, vals: supK, valColor: css("--ink"), maxBarThickness: 42 }, ...supProperSet(key, years.length)];
   if (charts["chart-sup1"]) charts["chart-sup1"].destroy();
   charts["chart-sup1"] = new Chart(document.getElementById("chart-sup1"),
-    { type: "bar", data: { labels: years.map(String), datasets: sets }, options: supOptions(), plugins: [supVals] });
+    { type: "bar", data: { labels: years.map(String), datasets: sets }, options: supOptions(), plugins: [supProperLine, supVals] });
   document.getElementById("sup-year-title").textContent = `[${reTitle(key)}] 인허가물량 (${gy0}~${gy1})`;
 }
 
-function supStateChart(rows, y0, y1) {
+function supStateChart(rows, y0, y1, src) {
   supChips("sup-tg1", [["start", "착공"], ["sale", "분양"], ["gap", "인허가−착공"]], SUP.on1);
   const labels = rows.map((r) => String(r.y));
   const sets = [{ type: "bar", label: "아파트 인허가", data: rows.map((r) => r.p), backgroundColor: SUP_COLOR.permit,
@@ -185,11 +215,12 @@ function supStateChart(rows, y0, y1) {
   if (SUP.on1.has("start")) sets.push(lineSet("start", "착공", rows.map((r) => r.s), [6, 4]));
   if (SUP.on1.has("sale")) sets.push(lineSet("sale", "분양", rows.map((r) => r.b), [6, 4]));
   if (SUP.on1.has("gap")) sets.push(lineSet("gap", "인허가−착공", rows.map((r) => (r.p != null && r.s != null ? r.p - r.s : null)), undefined));
+  sets.push(...supProperSet(src, rows.length));
   const opts = supOptions();
   if (SUP.on1.has("gap")) opts.scales.y.beginAtZero = false;   // 인허가−착공은 음수도 있음
   if (charts["chart-sup1"]) charts["chart-sup1"].destroy();
   charts["chart-sup1"] = new Chart(document.getElementById("chart-sup1"),
-    { type: "bar", data: { labels, datasets: sets }, options: opts, plugins: [supVals] });
+    { type: "bar", data: { labels, datasets: sets }, options: opts, plugins: [supProperLine, supVals] });
   document.getElementById("sup-year-title").textContent = `연도별 인허가 물량 (${y0}~${y1})`;
 }
 
