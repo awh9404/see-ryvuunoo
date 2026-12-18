@@ -25,6 +25,16 @@ CACHE_VERSION = 19  # 지표 구성이 바뀌면 올려서 예전 캐시를 버�
 
 
 # ── 수집 ────────────────────────────────────────────────────────────
+def _timed(name: str, fn, *args):
+    """GitHub 기록에 단계별 걸린 시간을 남긴다 (사이트 작업이 멈출 때 어디서 느린지 보려고)."""
+    t0 = time.time()
+    try:
+        return fn(*args)
+    finally:
+        if VERBOSE:
+            print(f"  {name}: {time.time() - t0:.1f}초", flush=True)
+
+
 def _fetch_one(spec: dict, keys: dict, today: date, tries: int = 3):
     """ECOS가 가끔 일시적으로 빈 응답을 주므로 몇 번 다시 시도한다."""
     for i in range(tries):
@@ -95,7 +105,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     kkey = (config.get("kosis_api_key") or "").strip()
     if kkey:
         try:
-            kosis_data = kosis.fetch_unsold(kkey, kosis_data, today)
+            kosis_data = _timed("kosis.fetch_unsold", kosis.fetch_unsold, kkey, kosis_data, today)
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_unsold", "name": "미분양(KOSIS)", "message": msg})
@@ -103,7 +113,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     conv_data = (prev or {}).get("conv")
     if kkey:
         try:
-            conv_data = kosis.fetch_conv(kkey, today)
+            conv_data = _timed("kosis.fetch_conv", kosis.fetch_conv, kkey, today)
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_conv", "name": "전월세전환율(부동산원)", "message": msg})
@@ -111,7 +121,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     supply_data = (prev or {}).get("supply")
     if kkey:
         try:
-            supply_data = kosis.fetch_supply(kkey, today)
+            supply_data = _timed("kosis.fetch_supply", kosis.fetch_supply, kkey, today)
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_supply", "name": "공급물량(국토교통부)", "message": msg})
@@ -119,7 +129,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     size_data = (prev or {}).get("supply_size")
     if kkey:
         try:
-            size_data = kosis.fetch_supply_size(kkey, today)
+            size_data = _timed("kosis.fetch_supply_size", kosis.fetch_supply_size, kkey, today)
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_size", "name": "평형별 인허가(국토교통부)", "message": msg})
@@ -127,7 +137,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     pop_data = (prev or {}).get("population")
     if kkey:
         try:
-            pop_data = kosis.fetch_population(kkey)
+            pop_data = _timed("kosis.fetch_population", kosis.fetch_population, kkey)
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_pop", "name": "주민등록인구(행정안전부)", "message": msg})
@@ -135,7 +145,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     mig_data = (prev or {}).get("migration")
     if kkey:
         try:
-            mig_data = kosis.fetch_migration(kkey, mig_data)
+            mig_data = _timed("kosis.fetch_migration", kosis.fetch_migration, kkey, mig_data)
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_migration", "name": "인구이동(통계청)", "message": msg})
@@ -143,7 +153,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     loan_data = (prev or {}).get("hh_loan")
     if keys["ecos"]:
         try:
-            loan_data = fetch_loans(keys["ecos"], today)
+            loan_data = _timed("fetch_loans", fetch_loans, keys["ecos"], today)
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "ecos_loan", "name": "시·도별 가계대출(한국은행)", "message": msg})
@@ -151,7 +161,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     news = (prev or {}).get("policy_news")
     if keys["ecos"] or keys["fred"]:   # 키가 없는 테스트·샘플 화면에서는 인터넷에 나가지 않는다
         try:
-            news = policy.fetch_news(today, news)
+            news = _timed("policy.fetch_news", policy.fetch_news, today, news)
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "policy_news", "name": "새 정책 발표 목록(정책브리핑)", "message": msg})
@@ -160,7 +170,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
     hf_data = (prev or {}).get("hf")
     if keys["ecos"] or keys["fred"]:
         try:
-            hf_data = {"khai": hf.fetch_khai(today.year)}
+            hf_data = {"khai": _timed("hf.fetch_khai", hf.fetch_khai, today.year)}
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "hf_khai", "name": "주택구입부담지수(주택금융공사)", "message": msg})

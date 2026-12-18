@@ -37,16 +37,16 @@ TABLES = [
 ]
 
 
-def _get(params: dict) -> list:
+def _get(params: dict, timeout: float = 90, tries: int = NET_TRIES) -> list:
     q = urllib.parse.urlencode({**params, "method": "getList", "format": "json", "jsonVD": "Y"})
-    for i in range(NET_TRIES):
+    for i in range(tries):
         try:
-            with urllib.request.urlopen(f"{URL}?{q}", timeout=90) as r:
+            with urllib.request.urlopen(f"{URL}?{q}", timeout=timeout) as r:
                 data = json.loads(r.read().decode("utf-8"))
             break
         except Exception as e:  # noqa: BLE001 — 접속 실패는 잠깐 쉬었다가 다시
-            if i == NET_TRIES - 1:
-                raise SourceError(f"KOSIS 접속 실패({NET_TRIES}번 시도): {net_reason(e)}") from None
+            if i == tries - 1:
+                raise SourceError(f"KOSIS 접속 실패({tries}번 시도): {net_reason(e)}") from None
             time.sleep(5 * (i + 1))
     if isinstance(data, dict):  # 오류는 {err, errMsg}
         raise SourceError(f"KOSIS {data.get('err')}: {str(data.get('errMsg', ''))[:120]}")
@@ -351,6 +351,7 @@ def fetch_supply_size(key: str, today: date | None = None) -> dict:
 # DT_1B26003_A02 '전출지/전입지(시군구)/성별 이동자수' — T70 이동자수, 성별 0 계, 연간.
 # 시 아래 구(수원시 장안구 등)는 따로 없고 시 단위로만 나온다. 같은 곳 안의 이동(전출지 = 전입지)은 뺀다.
 MIG_TBL = "DT_1B26003_A02"
+MIG_BUDGET = 300   # 깃허브 서버에서 통계청이 느리면 5분 뒤 포기하고 이전 값을 쓴다 (사이트 작업 25분 제한)
 
 
 def _mig_name(sido: str, name: str) -> str | None:
@@ -363,7 +364,7 @@ def _mig_name(sido: str, name: str) -> str | None:
     return f"{sido}/{name}"
 
 
-def fetch_migration(key: str, prev: dict | None = None) -> dict:
+def fetch_migration(key: str, prev: dict | None = None, budget: float = MIG_BUDGET) -> dict:
     """{'year': 2025, 'names': ['서울특별시/종로구', ...], 'flows': [[전출지 번호, 전입지 번호, 사람 수], ...]}.
 
     최신 연도가 지난번과 같으면 다시 받지 않는다. 한 번에 4만 칸까지라 전출지를 시·도별로 나눠 받는다.
@@ -394,9 +395,12 @@ def fetch_migration(key: str, prev: dict | None = None) -> dict:
         return idx[path]
 
     flows: dict[tuple[int, int], int] = defaultdict(int)
+    t0 = time.monotonic()
     for sd, list_ in sorted(codes.items()):
+        if time.monotonic() - t0 > budget:   # 중간까지만 받은 표는 쓰지 않는다
+            raise SourceError(f"인구이동: {budget:.0f}초 안에 다 받지 못함")
         rows = _get({**base, "objL1": "+".join(list_), "objL2": "ALL",
-                     "startPrdDe": str(year), "endPrdDe": str(year)})
+                     "startPrdDe": str(year), "endPrdDe": str(year)}, 45, 2)
         for r in rows:
             o, d, v = str(r.get("C1", "")), str(r.get("C2", "")), _num(r.get("DT"))
             if len(o) != 5 or len(d) != 5 or not v:

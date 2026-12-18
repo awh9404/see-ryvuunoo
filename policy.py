@@ -19,6 +19,11 @@ VIEW_URL = "https://www.korea.kr/briefing/pressReleaseView.do?newsId="
 KEEP_DAYS = 60
 OVERLAP_DAYS = 7     # 이미 받아 둔 목록이 있으면 마지막 발표 며칠 전부터만 다시 본다
 MAX_PAGES = 8
+# 깃허브(미국) 서버에서 정책브리핑이 느릴 때 사이트 작업 전체(25분 제한)가 멈추지 않게:
+# 한 번 요청은 20초까지, 2번만 시도하고, 모두 합쳐 2분이 넘으면 그때까지 받은 것만 쓴다
+REQ_TIMEOUT = 20
+REQ_TRIES = 2
+BUDGET = 120
 # 부처 번호(정책브리핑) → 찾을 말. 검색은 본문까지 넓게 걸리므로 제목으로 한 번 더 거른다
 DEPTS = {
     "A00006": ("토지거래허가", "규제지역", "주택시장", "부동산", "공시가격"),      # 국토교통부
@@ -53,20 +58,21 @@ def parse(page: str) -> list[dict]:
     return out
 
 
-def _get(url: str) -> str:
-    for i in range(NET_TRIES):
+def _get(url: str, tries: int = NET_TRIES, timeout: float = TIMEOUT) -> str:
+    for i in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=TIMEOUT) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=timeout) as r:
                 return r.read().decode("utf-8", "replace")
         except OSError as e:
-            if i == NET_TRIES - 1:
+            if i == tries - 1:
                 raise SourceError(f"정책브리핑 접속 실패: {net_reason(e)}") from None
             time.sleep(2 * (i + 1))
     raise SourceError("정책브리핑 접속 실패")
 
 
-def fetch_news(today: date, prev: list[dict] | None = None) -> list[dict]:
-    """[{id, date, dept, title}, ...] 최신순, 최근 60일."""
+def fetch_news(today: date, prev: list[dict] | None = None, budget: float = BUDGET) -> list[dict]:
+    """[{id, date, dept, title}, ...] 최신순, 최근 60일. budget초가 넘으면 그때까지 받은 것 + 이전 목록만 쓴다."""
+    t0 = time.monotonic()
     first = (today - timedelta(days=KEEP_DAYS)).isoformat()
     found = {x["id"]: x for x in prev or []}
     start = first
@@ -74,19 +80,23 @@ def fetch_news(today: date, prev: list[dict] | None = None) -> list[dict]:
         last = date.fromisoformat(max(x["date"] for x in found.values()))
         start = max(first, (last - timedelta(days=OVERLAP_DAYS)).isoformat())
     seen = 0
-    for dept, words in DEPTS.items():
-        for word in words:
-            for page in range(1, MAX_PAGES + 1):
-                q = urllib.parse.urlencode({"repCodeType": "", "repCode": dept, "startDate": start, "endDate": today.isoformat(),
-                                            "srchWord": word, "pageIndex": page})
-                rows = parse(_get(f"{LIST_URL}?{q}"))
-                seen += len(rows)
-                # 결과가 끝나면 상관없는 목록을 보여 주므로 날짜가 맞는 것만 쓴다
-                rows = [x for x in rows if start <= x["date"] <= today.isoformat()]
-                found.update({x["id"]: x for x in rows if wanted(x["title"])})
-                if len(rows) < 10:
-                    break
-    if not seen:   # 화면 모양이 바뀌어 하나도 못 읽으면 실패로 쳐서 이전 목록을 지킨다
-        raise SourceError("정책브리핑 목록을 읽지 못함(화면 모양이 바뀌었을 수 있음)")
+    jobs = [(dept, word) for dept, words in DEPTS.items() for word in words]
+    for dept, word in jobs:
+        if time.monotonic() - t0 > budget:
+            break
+        for page in range(1, MAX_PAGES + 1):
+            if time.monotonic() - t0 > budget:
+                break
+            q = urllib.parse.urlencode({"repCodeType": "", "repCode": dept, "startDate": start, "endDate": today.isoformat(),
+                                        "srchWord": word, "pageIndex": page})
+            rows = parse(_get(f"{LIST_URL}?{q}", REQ_TRIES, REQ_TIMEOUT))
+            seen += len(rows)
+            # 결과가 끝나면 상관없는 목록을 보여 주므로 날짜가 맞는 것만 쓴다
+            rows = [x for x in rows if start <= x["date"] <= today.isoformat()]
+            found.update({x["id"]: x for x in rows if wanted(x["title"])})
+            if len(rows) < 10:
+                break
+    if not seen:   # 화면 모양이 바뀌었거나 시간 안에 하나도 못 읽으면 실패로 쳐서 이전 목록을 지킨다
+        raise SourceError("정책브리핑 목록을 읽지 못함(화면 모양이 바뀌었거나 너무 느림)")
     keep = [x for x in found.values() if x["date"] >= first and wanted(x["title"])]
     return sorted(keep, key=lambda x: (x["date"], x["id"]), reverse=True)

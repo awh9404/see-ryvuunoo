@@ -22,7 +22,7 @@ HEAD = [row("00", "전국", "00", "전국", 1),
         row("12110", "목포시", "00", "전국", 5)]
 
 
-def fake(params):
+def fake(params, *_):
     if params["objL2"] == "00":
         return HEAD
     o = params["objL1"].split("+")
@@ -56,9 +56,9 @@ class TestMigration(unittest.TestCase):
 
     def test_old_county_not_asked(self):
         _, g = self.get()
-        asked = "+".join(c["objL1"] for (c,), _ in g.call_args_list[1:])
+        asked = "+".join(c.args[0]["objL1"] for c in g.call_args_list[1:])
         self.assertNotIn("41710", asked)
-        self.assertTrue(all(len(c["objL1"]) < 2000 for (c,), _ in g.call_args_list))
+        self.assertTrue(all(len(c.args[0]["objL1"]) < 2000 for c in g.call_args_list))
 
     def test_same_year_keeps_prev(self):
         prev = {"year": 2025, "names": ["a/b", "c/d"], "flows": [[0, 1, 5]]}
@@ -70,6 +70,13 @@ class TestMigration(unittest.TestCase):
         m, g = self.get({"year": 2024, "names": ["a/b"], "flows": [[0, 0, 1]]})
         self.assertEqual(m["year"], 2025)
         self.assertGreater(g.call_count, 1)
+
+    def test_too_slow_gives_up(self):
+        # 깃허브에서 통계청이 느리면 중간까지만 받은 표를 쓰지 않고 실패 → 이전 값 유지
+        with mock.patch.object(kosis, "_get", side_effect=fake) as g:
+            with self.assertRaises(SourceError):
+                kosis.fetch_migration("k", None, budget=-1)
+        self.assertEqual(g.call_count, 1)
 
     def test_empty_raises(self):
         with mock.patch.object(kosis, "_get", return_value=[]):

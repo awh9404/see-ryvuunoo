@@ -97,7 +97,7 @@ class NewsTest(unittest.TestCase):
 
     def run_with(self, html, prev=None):
         self.urls = []
-        with mock.patch.object(policy, "_get", side_effect=lambda u: self.urls.append(u) or html):
+        with mock.patch.object(policy, "_get", side_effect=lambda u, *_: self.urls.append(u) or html):
             return policy.fetch_news(self.TODAY, prev)
 
     def test_filter_dedupe_sort(self):
@@ -113,6 +113,21 @@ class NewsTest(unittest.TestCase):
         got = self.run_with(page(("7", "2026-12-16", "국세청", "양도소득세 신고")), prev)
         self.assertEqual([x["id"] for x in got], ["7", "8"])
         self.assertEqual(parse_qs(urlparse(self.urls[0]).query)["startDate"], ["2026-11-28"])   # 마지막 발표 7일 전부터만
+
+    def test_slow_site_stops_at_budget(self):
+        # 깃허브에서 정책브리핑이 느리면: 시간이 다 되면 더 묻지 않고, 하나도 못 받았으면 실패(이전 목록 유지)
+        with mock.patch.object(policy, "_get") as g:
+            with self.assertRaises(SourceError):
+                policy.fetch_news(self.TODAY, None, budget=-1)
+        g.assert_not_called()
+        # 첫 장을 받은 뒤 시간이 다 되면 거기까지 받은 것만 쓴다
+        clock = iter([0, 0, 0, 999, 999, 999, 999])
+        with mock.patch.object(policy.time, "monotonic", side_effect=lambda: next(clock, 999)), \
+                mock.patch.object(policy, "_get", return_value=page(("7", "2026-12-16", "국세청", "양도소득세 신고"))) as g:
+            got = policy.fetch_news(self.TODAY, None, budget=60)
+        self.assertEqual(g.call_count, 1)
+        self.assertEqual([x["id"] for x in got], ["7"])
+        self.assertEqual(g.call_args.args[1:], (policy.REQ_TRIES, policy.REQ_TIMEOUT))   # 한 번 요청도 짧게
 
     def test_unreadable_page_is_error(self):
         with self.assertRaises(SourceError):
