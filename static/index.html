@@ -15,7 +15,9 @@
 <script src="supply.js" defer></script>
 <script src="grade.js" defer></script>
 <script src="school.js" defer></script>
+<script src="migration.js" defer></script>
 <script src="recent.js" defer></script>
+<script src="policy.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -23,6 +25,7 @@
   <nav class="tabs" role="tablist" aria-label="보기 선택">
     <a href="#economy" role="tab" id="tab-btn-economy" aria-controls="tab-economy" aria-selected="true">경제지표</a>
     <a href="#realestate" role="tab" id="tab-btn-realestate" aria-controls="tab-realestate" aria-selected="false">부동산</a>
+    <a href="#policy" role="tab" id="tab-btn-policy" aria-controls="tab-policy" aria-selected="false">부동산 정책</a>
     <a href="#schedule" role="tab" id="tab-btn-schedule" aria-controls="tab-schedule" aria-selected="false">공표일정</a>
   </nav>
   <div class="status">
@@ -262,13 +265,14 @@
   <section class="re-main panel" aria-live="polite">
     <div class="re-subtabs" id="re-subtabs" role="tablist" aria-label="부동산 보기">
       <button type="button" role="tab" data-sub="multi" aria-selected="true">멀티차트</button>
-      <button type="button" role="tab" data-sub="deals" aria-selected="false">거래량</button>
-      <button type="button" role="tab" data-sub="khai" aria-selected="false">구입부담</button>
       <button type="button" role="tab" data-sub="supplyvol" aria-selected="false">공급물량</button>
       <button type="button" role="tab" data-sub="conv" aria-selected="false">전월세전환율</button>
+      <button type="button" role="tab" data-sub="deals" aria-selected="false">거래량</button>
+      <button type="button" role="tab" data-sub="khai" aria-selected="false">구입부담</button>
       <button type="button" role="tab" data-sub="outlook" aria-selected="false">미래전망</button>
       <button type="button" role="tab" data-sub="grade" aria-selected="false">급지</button>
       <button type="button" role="tab" data-sub="school" aria-selected="false">학군</button>
+      <button type="button" role="tab" data-sub="migration" aria-selected="false">인구이동</button>
     </div>
     <div class="re-chips" id="re-chips" role="group" aria-label="보여줄 데이터"></div>
     <div class="re-head">
@@ -281,10 +285,14 @@
       <div class="chart-box re-chart re-chart2"><canvas id="chart-re2" aria-label="전월세전환율과 전세자금대출 금리의 차이, 월세거래비율"></canvas></div>
     </div>
     <div id="re-supply" hidden>
-      <!-- 1줄: 연도별 차트 (넓게) / 2줄: 월별 차트 / 3줄: 연도별 차이 표 + 월별 표 (사용자 요청 배치) -->
+      <!-- 1줄: 연도별 차트 (넓게) / 2줄: 평형별 인허가 / 3줄: 월별 차트 / 4줄: 연도별 차이 표 + 월별 표 (사용자 요청 배치) -->
       <div class="sup-panel sup-row">
         <div class="sup-head"><h3 id="sup-year-title">연도별 인허가 물량</h3><div class="sup-tg" id="sup-tg1" role="group" aria-label="연도별 차트에 겹쳐 볼 선"></div></div>
         <div class="chart-box sup-chart"><canvas id="chart-sup1" aria-label="연도별 아파트 인허가·착공·분양"></canvas></div>
+      </div>
+      <div class="sup-panel sup-row" id="sup-size-panel">
+        <div class="sup-head"><h3 id="sup-size-title">평형별 인허가 물량</h3></div>
+        <div class="chart-box sup-chart"><canvas id="chart-sup3" aria-label="연도별 평형별 주택 인허가"></canvas></div>
       </div>
       <div class="sup-panel sup-row">
         <div class="sup-head"><h3 id="sup-month-title">월별 착공·분양 건수</h3>
@@ -349,8 +357,72 @@
         </div>
       </div>
     </div>
+    <div id="re-mig" hidden>
+      <!-- 인구이동 (참고 사진: 왼쪽 표 + 오른쪽 TOP 10 막대). 최신 연도만 (사용자 요청) -->
+      <p class="note mig-why" id="mig-why" hidden></p>
+      <div id="mig-body">
+        <div class="mig-bar">
+          <p class="mig-help"><b class="mig-in">전입</b> 이 지역으로 들어온 사람 · <b class="mig-out">전출</b> 이 지역에서 나간 사람 · <b class="mig-net">순유입</b> 전입 − 전출</p>
+          <div class="seg" id="mig-sort" role="group" aria-label="정렬">
+            <button type="button" data-k="in" class="on">전입</button><button type="button" data-k="out">전출</button><button type="button" data-k="net">순유입</button><button type="button" data-k="neg">순유출</button>
+          </div>
+        </div>
+        <div class="mig-grid">
+          <div class="sup-panel">
+            <div class="sup-head"><h3>전출입 상위지역</h3><span class="sch-count" id="mig-n"></span></div>
+            <div class="sup-scroll sch-scroll mig-scroll" id="mig-table"></div>
+          </div>
+          <div class="sup-panel">
+            <div class="sup-head"><h3 id="mig-chart-title">TOP 10</h3><span class="sch-unit">단위: 명</span></div>
+            <div class="chart-box mig-chart"><canvas id="chart-mig" aria-label="고른 지역과 사람이 가장 많이 오간 지역 TOP 10의 전출·전입·순유입"></canvas></div>
+          </div>
+        </div>
+        <p class="note">통계청 국내인구이동통계(전출지·전입지 시·군·구별 이동자수), 1년 합계입니다. 고른 지역 안에서 옮긴 사람은 빼고, 다른 지역과 오간 사람만 셉니다. 시·도를 고르면 같은 시·도 안의 이동은 빠집니다. 새 연도 자료가 나오면 자동으로 바뀝니다.</p>
+      </div>
+    </div>
     <p class="note" id="re-note"></p>
   </section>
+</main>
+
+<main id="tab-policy" class="pol" role="tabpanel" aria-labelledby="tab-btn-policy" hidden>
+  <p class="panel" id="pol-fail" hidden>정책 자료를 불러오지 못했습니다. 화면을 새로고침해 주세요.</p>
+  <div id="pol-content" hidden>
+    <div class="pol-title"><h2>지금 적용 중인 규제</h2><span class="note" id="pol-checked"></span></div>
+    <div class="pol-key" id="pol-key" aria-label="핵심 숫자"></div>
+    <div class="pol-cards" id="pol-now"></div>
+
+    <section class="panel" aria-labelledby="pol-reg-title">
+      <div class="panel-head"><h2 id="pol-reg-title">지역별 규제</h2></div>
+      <div class="pol-mapwrap">
+        <div>
+          <div class="pol-map" id="pol-map" role="group" aria-label="시·도를 눌러 자세히 보기"></div>
+          <p class="pm-legend"><span class="pm-dot all"></span>전체 규제 <span class="pm-dot part"></span>일부 규제 <span class="pm-dot off"></span>비규제 · 칸을 누르면 자세히 나와요</p>
+        </div>
+        <div class="pol-pick" id="pol-pick" aria-live="polite"></div>
+      </div>
+      <p class="note" id="pol-region-note"></p>
+      <h3 class="pol-sub">규제지역과 비규제지역은 무엇이 다른가</h3>
+      <div class="sched-scroll"><table class="sched-t pol-diff">
+        <thead><tr><th scope="col">항목</th><th scope="col">규제지역</th><th scope="col">비규제지역</th></tr></thead>
+        <tbody id="pol-diff"></tbody>
+      </table></div>
+    </section>
+
+    <section class="panel" id="pol-news-panel" aria-labelledby="pol-news-title" hidden>
+      <div class="panel-head"><h2 id="pol-news-title">새로 나온 정부 발표</h2><span class="note">최근 60일 · 매일 자동</span></div>
+      <ul class="pol-news" id="pol-news"></ul>
+      <button type="button" class="pol-more" id="pol-news-more" hidden></button>
+    </section>
+
+    <section class="panel" aria-labelledby="pol-list-title">
+      <div class="panel-head"><h2 id="pol-list-title">정책 목록</h2>
+        <div class="seg" id="pol-tags" role="group" aria-label="정책 종류">
+          <button type="button" class="on" data-t="전체" aria-pressed="true">전체</button><button type="button" data-t="대출" aria-pressed="false">대출</button><button type="button" data-t="세금" aria-pressed="false">세금</button><button type="button" data-t="규제지역" aria-pressed="false">규제지역</button>
+        </div></div>
+      <div id="pol-list"></div>
+      <p class="note">2017년부터 정부가 발표한 대출·세금·규제지역 정책입니다. 청약과 공급은 넣지 않았습니다. 정부 발표 원문을 보고 짧게 줄인 것이라, 실제 계약이나 세금 신고 전에는 원문과 금융회사·세무서에서 확인하세요.</p>
+    </section>
+  </div>
 </main>
 
 <main id="tab-schedule" class="sched" role="tabpanel" aria-labelledby="tab-btn-schedule" hidden>

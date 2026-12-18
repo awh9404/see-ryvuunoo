@@ -285,3 +285,126 @@ def fetch_supply(key: str, today: date | None = None) -> dict:
             raise SourceError(f"KOSIS {tbl}: 자료가 비어 있음")
         res[sid] = out
     return res
+
+# ── 국토교통부 주택규모별 인허가 (시·도, 연도별): 공급물량 탭 '평형별 인허가' ─────────────
+# 전체 주택(아파트·연립·다세대·단독) 기준. 아파트만 평형으로 나눈 공식 표는 없다 (2026-12-15 확인, 사용자에게 알림).
+SIZE_FROM = 2007
+
+
+def _size_col(name: str) -> int | None:
+    """규모 이름 → 칸 번호 [0 계, 1 ~40, 2 ~60, 3 ~85, 4 ~135, 5 135㎡ 초과]. 표마다 '40㎡∼60㎡', '40초과~60㎡이하'로 다르게 적는다."""
+    n = name.replace(" ", "")
+    if n in TOTAL:
+        return 0
+    if n == "40㎡이하":
+        return 1
+    return next((i for i, p in ((2, "40"), (3, "60"), (4, "85"), (5, "135")) if n.startswith(p)), None)
+
+
+def fetch_supply_size(key: str, today: date | None = None) -> dict:
+    """{'대전광역시': {'from': 2007, 'last': '2026-10', 'rows': [[계, ~40, ~60, ~85, ~135, 135 초과], ...]}} (단위 호, 한 해 합계).
+
+    확정된 해는 연도별 표(DT_MLTM_668), 그 뒤는 월별 누계 표(DT_MLTM_1952)의 가장 늦은 달 누계를 쓴다.
+    광주·전남은 2026.07부터 '전남광주'로만 나와서 2026.06 누계까지.
+    """
+    today = today or date.today()
+    got: dict[str, dict[int, tuple[str, list]]] = defaultdict(dict)   # 지역 → 연도 → (기준월, 6칸)
+
+    def take(rows, size, region):
+        for r in rows:
+            k, i = SIDO.get(str(r.get(f"C{region}_NM", "")).strip()), _size_col(str(r.get(f"C{size}_NM", "")))
+            v, prd = _num(r.get("DT")), str(r.get("PRD_DE", ""))
+            if not k or k == "전남광주" or i is None or v is None:
+                continue
+            y, month = int(prd[:4]), prd if len(prd) == 6 else prd + "12"
+            old = got[k].get(y)
+            if not old or old[0] < month:
+                old = got[k][y] = (month, [None] * 6)
+            if old[0] == month:
+                old[1][i] = int(v)
+
+    base = {"apiKey": key, "orgId": ORG, "itmId": "ALL"}
+    take(_get({**base, "tblId": "DT_MLTM_668", "objL1": "ALL", "objL2": "ALL", "objL3": "ALL",
+               "prdSe": "Y", "startPrdDe": str(SIZE_FROM), "endPrdDe": str(today.year)}), 3, 2)
+    done = max((y for d in got.values() for y in d), default=SIZE_FROM - 1)
+    if done < today.year:
+        try:
+            take(_get({**base, "tblId": "DT_MLTM_1952", "objL1": "ALL", "objL2": "ALL", "objL3": "ALL", "objL4": "ALL",
+                       "prdSe": "M", "startPrdDe": f"{done + 1}01", "endPrdDe": today.strftime("%Y%m")}), 1, 4)
+        except SourceError as e:
+            if "30" not in str(e)[:9]:   # 30: 아직 올해 자료가 없음 (1~2월)
+                raise
+    out = {}
+    for k, d in got.items():
+        d = {y: v for y, v in d.items() if v[1][0] is not None}
+        if not d:
+            continue
+        y0, y1 = min(d), max(d)
+        rows = [[x or 0 for x in d[y][1]] if y in d else None for y in range(y0, y1 + 1)]
+        out[k] = {"from": y0, "last": f"{d[y1][0][:4]}-{d[y1][0][4:]}", "rows": rows}
+    if "부산광역시" not in out:
+        raise SourceError("KOSIS 주택규모별 인허가: 자료가 비어 있음")
+    return out
+
+
+# ── 통계청 국내인구이동통계: 시·군·구끼리 오간 사람 수 (최신 연도, 인구이동 탭) ─────────────
+# DT_1B26003_A02 '전출지/전입지(시군구)/성별 이동자수' — T70 이동자수, 성별 0 계, 연간.
+# 시 아래 구(수원시 장안구 등)는 따로 없고 시 단위로만 나온다. 같은 곳 안의 이동(전출지 = 전입지)은 뺀다.
+MIG_TBL = "DT_1B26003_A02"
+
+
+def _mig_name(sido: str, name: str) -> str | None:
+    """'시·도 이름' + '시·군·구 이름' → '경기도/고양시'. 2026 통합 '전남광주'는 광주 구 / 전남 시·군으로 나눈다."""
+    sido, name = sido.replace(" ", ""), name.replace(" ", "")
+    if not sido or not name:
+        return None
+    if sido == "전남광주통합특별시":
+        sido = "광주광역시" if name in GWANGJU_GU else "전라남도"
+    return f"{sido}/{name}"
+
+
+def fetch_migration(key: str, prev: dict | None = None) -> dict:
+    """{'year': 2025, 'names': ['서울특별시/종로구', ...], 'flows': [[전출지 번호, 전입지 번호, 사람 수], ...]}.
+
+    최신 연도가 지난번과 같으면 다시 받지 않는다. 한 번에 4만 칸까지라 전출지를 시·도별로 나눠 받는다.
+    """
+    base = {"apiKey": key, "orgId": "101", "tblId": MIG_TBL, "itmId": "T70", "objL3": "0", "prdSe": "Y"}
+    head = _get({**base, "objL1": "ALL", "objL2": "00", "newEstPrdCnt": "1"})   # 전국으로 간 = 전출지 목록 + 최신 연도
+    year = max((int(str(r.get("PRD_DE", ""))[:4]) for r in head if str(r.get("PRD_DE", ""))[:4].isdigit()), default=None)
+    if year is None:
+        raise SourceError("인구이동: 자료가 비어 있음")
+    if prev and prev.get("year") == year and prev.get("flows"):
+        return prev
+    sidos = {str(r.get("C1", "")): str(r.get("C1_NM", "")) for r in head if len(str(r.get("C1", ""))) == 2}
+    codes = defaultdict(list)
+    for r in head:
+        c = str(r.get("C1", ""))
+        if len(c) == 5 and _num(r.get("DT")):   # 그해 전출이 있는 곳만 (없어진 옛 군 등은 뺌)
+            codes[c[:2]].append(c)
+    names: list[str] = []
+    idx: dict[str, int] = {}
+
+    def at(code: str, name: str) -> int | None:
+        path = _mig_name(sidos.get(code[:2], ""), name)
+        if path is None:
+            return None
+        if path not in idx:
+            idx[path] = len(names)
+            names.append(path)
+        return idx[path]
+
+    flows: dict[tuple[int, int], int] = defaultdict(int)
+    for sd, list_ in sorted(codes.items()):
+        rows = _get({**base, "objL1": "+".join(list_), "objL2": "ALL",
+                     "startPrdDe": str(year), "endPrdDe": str(year)})
+        for r in rows:
+            o, d, v = str(r.get("C1", "")), str(r.get("C2", "")), _num(r.get("DT"))
+            if len(o) != 5 or len(d) != 5 or not v:
+                continue
+            a, b = at(o, str(r.get("C1_NM", ""))), at(d, str(r.get("C2_NM", "")))
+            if a is None or b is None or a == b:
+                continue
+            flows[(a, b)] += int(v)
+    if not flows:
+        raise SourceError("인구이동: 시·군·구 자료가 비어 있음")
+    return {"year": year, "names": names, "flows": [[a, b, n] for (a, b), n in sorted(flows.items())]}

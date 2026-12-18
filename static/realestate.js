@@ -16,6 +16,7 @@ const RE_SERIES = [
   ["unsold", "미분양", "#f2c230"],          // 국토교통부 (KOSIS, 없으면 ECOS). 초록 입주물량 막대 위에서도 보이게 노랑
   ["unsold_done", "준공후미분양", "#8a6d1f"],
   ["ktb10", "장기채금리", "#5b6bd1"],       // 국고채 10년 월평균 (전국 공통)
+  ["hh_loan", "가계대출", "#d81fd8"],   // 한국은행 예금은행 가계대출 잔액의 전년 같은 달 대비 (시·도, 사용자 요청)
   ["khai", "주택구입부담지수", "#1f9a8a"],   // 한국주택금융공사 K-HAI (시·도, 분기)
   ["conv", "전월세전환율", "#2e9e44"],       // 한국부동산원 (아파트, 시·군·구)
   ["mort_rate", "주택담보대출", "#d63a3a"],   // 한국은행 예금은행 신규취급액 금리 (전국 공통)
@@ -29,7 +30,7 @@ const RE_CONV_FROM = "2011-01-01";   // 전월세전환율 탭은 2011년 1월�
 const RE_DEALS = { deal_trade: "trade", deal_jeonse: "jeonse", deal_wolse: "wolse" };
 // 하위탭마다 보여줄 자료 (사용자 요청: 거래량·주택구입부담지수는 멀티차트에서 빼서 각자 탭으로)
 const RE_SUBS = {
-  multi: ["sale", "jeonse", "ipju", "ratio", "buyer", "supply", "unsold", "unsold_done", "ktb10"],
+  multi: ["sale", "jeonse", "ipju", "ratio", "buyer", "supply", "unsold", "unsold_done", "ktb10", "hh_loan"],
   deals: ["deal_trade", "deal_jeonse", "deal_wolse"],
   khai: ["khai"],
   supplyvol: [],   // 공급물량: 차트·표 네 칸을 supply.js가 따로 그린다
@@ -37,6 +38,7 @@ const RE_SUBS = {
   outlook: ["sale_outlook", "jeonse_outlook"],
   grade: [],    // 급지: 동 단위 급지표를 grade.js가 따로 그린다
   school: [],   // 학군: 막대 4개 + 표 4개를 school.js가 따로 그린다
+  migration: [],   // 인구이동: 표 + TOP 10 막대를 migration.js가 따로 그린다
 };
 const reInSub = (sid) => RE_SUBS[re.sub].includes(sid);
 // 기준선: 이 값보다 위/아래로 시장 분위기를 읽는다 (사용자가 정한 값)
@@ -70,7 +72,7 @@ const re = {
   sub: "multi",          // 지금 보고 있는 하위탭
   // 탭마다 켜 둔 자료 (탭을 바꿔도 각자 기억)
   onBy: { multi: new Set(["sale", "jeonse", "ipju"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]),
-    outlook: new Set(["sale_outlook", "jeonse_outlook"]), school: new Set(), grade: new Set() },
+    outlook: new Set(["sale_outlook", "jeonse_outlook"]), school: new Set(), grade: new Set(), migration: new Set() },
   get on() { return this.onBy[this.sub]; },
   y0: 2000, m0: 1, y1: null, m1: null,
   rebase: null,          // 매매·전세 기준점 'YYYY-MM-01' (null이면 KB 원래 기준)
@@ -199,11 +201,13 @@ const reBaseLine = {
 
 function reRender() {
   const key = re.region;
-  // 학군·급지 탭은 기간과 상관없는 자료라 왼쪽 기간 선택을 숨긴다
-  document.getElementById("re-y0").closest(".re-block").hidden = re.sub === "school" || re.sub === "grade";
+  // 학군·급지·인구이동 탭은 기간과 상관없는 자료라 왼쪽 기간 선택을 숨긴다
+  document.getElementById("re-y0").closest(".re-block").hidden = re.sub === "school" || re.sub === "grade" || re.sub === "migration";
+  const mig = re.sub === "migration";   // 인구이동 탭은 표 + TOP 10 막대 (migration.js)
+  if (!mig || !key) { document.getElementById("re-mig").hidden = true; migClear(); }
   if (!key) {
     // 아직 지역을 고르지 않음: 그래프 없이 안내만
-    for (const id of ["chart-re", "chart-re2", "chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    for (const id of ["chart-re", "chart-re2", "chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
     schClear();
     for (const id of ["re-conv2", "re-supply", "re-school", "re-grade", "re-chart-box"]) document.getElementById(id).hidden = true;
     document.getElementById("re-title").textContent = "지역을 골라 주세요";
@@ -221,7 +225,7 @@ function reRender() {
   document.getElementById("re-school").hidden = !sch;
   const grd = re.sub === "grade";    // 급지 탭은 표 하나 (grade.js)
   if (!grd) document.getElementById("re-grade").hidden = true;
-  document.getElementById("re-chart-box").hidden = sup || sch || grd;
+  document.getElementById("re-chart-box").hidden = sup || sch || grd || mig;
   if (!sch) schClear();
   if (sup) {
     if (charts["chart-re"]) { charts["chart-re"].destroy(); delete charts["chart-re"]; }
@@ -229,16 +233,21 @@ function reRender() {
     return;
   }
   if (sch) {
-    for (const id of ["chart-re", "chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    for (const id of ["chart-re", "chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
     schRender(key);
     return;
   }
   if (grd) {
-    for (const id of ["chart-re", "chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    for (const id of ["chart-re", "chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
     grdRender(key);
     return;
   }
-  for (const id of ["chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+  if (mig) {
+    for (const id of ["chart-re", "chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    migRender(key);
+    return;
+  }
+  for (const id of ["chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
   if (!RE_SUBS[re.sub].length) {
     // 아직 자료를 연결하지 않은 탭 (공급물량, 전월세전환율): 안내만
     if (charts["chart-re"]) { charts["chart-re"].destroy(); delete charts["chart-re"]; }
@@ -428,7 +437,16 @@ function reRender() {
       `${re.data.joined[key].from}(광주+전남) 값으로 이어 붙였습니다(지역 범위가 넓어져 값이 튈 수 있음).` : "") +
     (re.data.error ? ` ⚠ 최신 KB 자료를 받지 못해 이전 자료를 보여줍니다 (${re.data.error}).` : "") +
     unsoldNote(key) + ipjuNote() +
-    (re.on.has("ktb10") && re.data.series.ktb10 ? ` 장기채금리: ${re.data.series.ktb10.meta.source}, 지역과 상관없이 전국 공통 값.` : "");
+    (re.on.has("ktb10") && re.data.series.ktb10 ? ` 장기채금리: ${re.data.series.ktb10.meta.source}, 지역과 상관없이 전국 공통 값.` : "") + loanNote();
+}
+
+// 가계대출 안내: 은행만 센 값이라는 것과 보는 법
+function loanNote() {
+  const src = re.data.series.hh_loan && re.on.has("hh_loan") && reSource("hh_loan", re.region);
+  if (!src) return "";
+  const last = rePoints("hh_loan", src).at(-1)[0];
+  return ` 가계대출: 한국은행 예금은행 지역별 가계대출 잔액이 1년 전 같은 달보다 몇 % 늘었는지입니다(${fmtDate(last, "M")}까지, 0%보다 아래면 대출이 줄어든 것).` +
+    " 은행만 센 값이라 새마을금고·상호금융·저축은행 등은 빠져 있습니다.";
 }
 
 // 적정 공급(세대/년) = 주민등록인구(최신 달) × 0.5%. 인구 자료가 없으면 null
@@ -620,7 +638,7 @@ async function reInit() {
       const e = await fetch(window.STATIC_DATA_URL ? `${window.STATIC_DATA_URL}?t=${Date.now()}` : "/api/data").then((x) => x.json());
       // 미분양 지역 키('대구광역시/수성구')를 KB 지역 키('서울특별시/강남11개구/강남구' 등)에 맞춘다
       for (const sid of ["unsold", "unsold_done", "khai", "ktb10", "conv", "mort_rate", "jeonse_rate",
-        "supply_permit", "supply_start", "supply_sale"]) {
+        "supply_permit", "supply_start", "supply_sale", "supply_size", "hh_loan"]) {
         const u = e.realestate?.[sid];
         if (!u || !Object.keys(u.data).length) continue;
         const data = {};
@@ -639,6 +657,7 @@ async function reInit() {
         }
         re.data.series[sid] = { ...u, data };
       }
+      migLoad(e.realestate?.migration);   // 인구이동 (migration.js)
       // 주민등록인구('충청북도/청주시/상당구')를 KB 지역 키에 맞춘다 (KB는 '양산'처럼 '시'를 뗀 이름도 있음)
       const pop = e.realestate?.population?.data;
       if (pop) {

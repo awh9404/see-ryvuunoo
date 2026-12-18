@@ -12,9 +12,10 @@ from pathlib import Path
 import calc
 import hf
 import kosis
+import policy
 import sample
 from indicators import FULL_START, RAW, START, SURVEY_GROUPS, UNSOLD_REGIONS
-from sources import SourceError, fetch_ecos, fetch_fred, fetch_yahoo_monthly
+from sources import SourceError, fetch_ecos, fetch_ecos_regions, fetch_fred, fetch_yahoo_monthly
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "data.json"
@@ -114,6 +115,14 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_supply", "name": "공급물량(국토교통부)", "message": msg})
+    # 국토교통부 주택규모(평형)별 인허가 (시·도, 연도별, KOSIS): 실패하면 이전 값을 유지
+    size_data = (prev or {}).get("supply_size")
+    if kkey:
+        try:
+            size_data = kosis.fetch_supply_size(kkey, today)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "kosis_size", "name": "평형별 인허가(국토교통부)", "message": msg})
     # 주민등록인구(시·군·구, 최신 달): 지역 목록 정렬용. 실패하면 이전 값을 유지
     pop_data = (prev or {}).get("population")
     if kkey:
@@ -122,6 +131,30 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kosis_pop", "name": "주민등록인구(행정안전부)", "message": msg})
+    # 통계청 시·군·구끼리 오간 사람 수(최신 연도, 인구이동 탭): 새 연도가 나왔을 때만 다시 받는다. 실패하면 이전 값을 유지
+    mig_data = (prev or {}).get("migration")
+    if kkey:
+        try:
+            mig_data = kosis.fetch_migration(kkey, mig_data)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "kosis_migration", "name": "인구이동(통계청)", "message": msg})
+    # 한국은행 예금은행 지역별 가계대출 잔액(시·도, 월별, 십억원): 실패하면 이전 값을 유지
+    loan_data = (prev or {}).get("hh_loan")
+    if keys["ecos"]:
+        try:
+            loan_data = fetch_loans(keys["ecos"], today)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "ecos_loan", "name": "시·도별 가계대출(한국은행)", "message": msg})
+    # 새로 나온 부동산 정책 발표 목록(정책브리핑, 최근 60일): 키 필요 없음. 실패하면 이전 목록을 유지
+    news = (prev or {}).get("policy_news")
+    if keys["ecos"] or keys["fred"]:   # 키가 없는 테스트·샘플 화면에서는 인터넷에 나가지 않는다
+        try:
+            news = policy.fetch_news(today, news)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "policy_news", "name": "새 정책 발표 목록(정책브리핑)", "message": msg})
     # 주택금융공사 주택구입부담지수(K-HAI, 시·도, 분기): 키 필요 없음. 실패하면 이전 값을 유지
     # 키가 하나도 없을 때(샘플 화면·테스트)는 받지 않는다 (테스트가 인터넷에 나가 느려지지 않게)
     hf_data = (prev or {}).get("hf")
@@ -133,7 +166,8 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
             errors.append({"id": "hf_khai", "name": "주택구입부담지수(주택금융공사)", "message": msg})
     return {"fetched_at": time.time(), "raw": raw, "sample_ids": sample_ids, "errors": errors,
             "kosis": kosis_data, "hf": hf_data, "conv": conv_data,
-            "supply": supply_data, "population": pop_data}
+            "supply": supply_data, "supply_size": size_data, "population": pop_data, "hh_loan": loan_data, "migration": mig_data,
+            "policy_news": news}
 
 
 def load_cache() -> dict | None:
@@ -303,6 +337,15 @@ def build(cache: dict, today: date | None = None) -> dict:
                                        "source": "한국주택금융공사 주택구입부담지수(K-HAI)"},
                               "data": cache["hf"]["khai"]}
 
+    # 가계대출: 예금은행 잔액의 전년 같은 달 대비 (사용자 요청 2026-12-17). 비은행(새마을금고·상호금융 등)은 넣지 않는다
+    loans = {k: _pack(y) for k, s in (cache.get("hh_loan") or {}).items() if (y := calc.yoy(s))}
+    if loans:
+        realestate["hh_loan"] = {"meta": {"name": "가계대출", "unit": "%",
+                                          "source": "한국은행 ECOS 예금은행 지역별 가계대출(말잔)의 전년 같은 달 대비"},
+                                 "data": loans}
+
+    if cache.get("migration"):   # 인구이동 탭 (시·군·구끼리 오간 사람 수, 최신 연도)
+        realestate["migration"] = cache["migration"]
     if cache.get("population"):   # 지역 목록 정렬용 (차트에는 안 그림)
         realestate["population"] = cache["population"]
     if cache.get("conv"):
@@ -316,6 +359,9 @@ def build(cache: dict, today: date | None = None) -> dict:
         d = (cache.get("supply") or {}).get(sid.split("_")[1])
         if d:
             realestate[sid] = {"meta": {"name": name, "unit": "호", "source": src}, "data": d}
+    if cache.get("supply_size"):   # 평형별 인허가 (연도별, 전체 주택)
+        realestate["supply_size"] = {"meta": {"name": "평형별 인허가", "unit": "호", "source": "국토교통부 주택규모별 주택건설 인허가실적"},
+                                     "data": cache["supply_size"]}
     # 대출 금리 두 개는 전국 공통 값 (전월세전환율 차트에서 함께 봄)
     for sid, rid, name in (("mort_rate", "kr_mortgage", "주택담보대출"), ("jeonse_rate", "kr_jeonse_loan", "전세자금대출")):
         if raw.get(rid) and rid not in sample_ids:
@@ -332,7 +378,18 @@ def build(cache: dict, today: date | None = None) -> dict:
         "errors": errors,
         "series": out,
         "realestate": realestate,
+        "policy_news": cache.get("policy_news") or [],
     }
+
+
+def fetch_loans(key: str, today: date) -> dict:
+    """{'대구광역시': [('2003-10-01', 잔액 십억원), ...], ...} 예금은행 가계대출 (151Y003, 시·도).
+    2026.07부터 '전남광주'도 나오지만 광주·전남이 따로도 계속 나와서 묶음은 뺀다."""
+    rows = fetch_ecos_regions(key, "151Y003", "M", "1111000", date(2003, 10, 1), today)
+    out = {kosis.SIDO[n]: s for n, s in rows.items() if n in kosis.SIDO and n != "전남광주"}
+    if "부산광역시" not in out:
+        raise SourceError("ECOS 151Y003: 지역별 가계대출 자료가 비어 있음")
+    return out
 
 
 def _pack(points) -> list:

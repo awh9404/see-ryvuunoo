@@ -41,5 +41,44 @@ class SupplyTest(unittest.TestCase):
         self.assertEqual(d["sale"], {"부산광역시": [m + 2, [3]], "전국": [m + 2, [30]]})
 
 
+class SizeTest(unittest.TestCase):
+    NAMES = {"DT_MLTM_668": ["계", "40㎡이하", "40㎡∼60㎡", "60㎡∼85㎡", "85㎡∼135㎡", "135㎡초과"],
+             "DT_MLTM_1952": ["계", "40㎡이하", "40초과~60㎡이하", "60초과~85㎡이하", "85초과~135㎡이하", "135㎡초과"]}
+
+    def fake(self, params):
+        t, yearly = params["tblId"], params["tblId"] == "DT_MLTM_668"
+        out = []
+        for region in ("부산", "광주", "전남광주", "지방소계"):
+            for prd in (["2024", "2025"] if yearly else ["202601", "202606", "202610"]):
+                if region == "광주" and not yearly and prd > "202606":
+                    continue
+                n = int(prd[-2:])
+                for i, name in enumerate(self.NAMES[t]):
+                    r = {"PRD_DE": prd, "DT": str(n * (15 if i == 0 else i))}
+                    r.update({"C2_NM": region, "C3_NM": name} if yearly else {"C4_NM": region, "C1_NM": name})
+                    out.append(r)
+        self.asked.append((t, params["startPrdDe"], params["endPrdDe"]))
+        return out
+
+    def test_yearly_then_latest_month(self):
+        self.asked = []
+        with mock.patch.object(kosis, "_get", side_effect=self.fake):
+            d = kosis.fetch_supply_size("k", date(2026, 12, 17))
+        self.assertEqual(self.asked, [("DT_MLTM_668", "2007", "2026"), ("DT_MLTM_1952", "202601", "202612")])
+        self.assertEqual(set(d), {"부산광역시", "광주광역시"})        # 묶음(지방소계)·전남광주는 안 들어감
+        self.assertEqual(d["부산광역시"], {"from": 2024, "last": "2026-10", "rows": [
+            [24 * 15, 24, 48, 72, 96, 120], [25 * 15, 25, 50, 75, 100, 125], [150, 10, 20, 30, 40, 50]]})
+        self.assertEqual((d["광주광역시"]["last"], d["광주광역시"]["rows"][-1]), ("2026-06", [90, 6, 12, 18, 24, 30]))
+
+    def test_no_data_for_this_year_yet(self):
+        def fake(p):
+            if p["tblId"] == "DT_MLTM_1952":
+                raise kosis.SourceError("KOSIS 30: 데이터가 존재하지 않습니다.")
+            return self.fake(p)
+        self.asked = []
+        with mock.patch.object(kosis, "_get", side_effect=fake):
+            self.assertEqual(kosis.fetch_supply_size("k", date(2026, 1, 5))["부산광역시"]["last"], "2025-12")
+
+
 if __name__ == "__main__":
     unittest.main()

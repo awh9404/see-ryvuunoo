@@ -733,6 +733,7 @@ async function load(force = false) {
     if (!r.ok) throw new Error(body.error || r.statusText);
     state.data = body;
     renderAll();
+    if (window.policyNews) window.policyNews();
   } catch (e) {
     $("#updated").textContent = `데이터를 불러오지 못했습니다: ${e.message}. 서버 창이 켜져 있는지 확인하세요.`;
   } finally {
@@ -749,15 +750,16 @@ function seg(sel, key, attr, render, parse = (v) => v) {
   });
 }
 
-/* ── 위쪽 탭 (주소 끝 #economy / #realestate / #schedule 로 기억) ─ */
+/* ── 위쪽 탭 (주소 끝 #economy / #realestate / #policy / #schedule 로 기억) ─ */
 function showTab() {
-  const tabs = ["economy", "realestate", "schedule"];
+  const tabs = ["economy", "realestate", "policy", "schedule"];
   const name = tabs.find((t) => location.hash === `#${t}`) || "economy";
   for (const t of tabs) {
     $(`#tab-${t}`).hidden = t !== name;
     $(`#tab-btn-${t}`).setAttribute("aria-selected", String(t === name));
   }
   if (name === "realestate" && window.reInit) window.reInit();  // 부동산 자료는 처음 열 때 불러옴
+  if (name === "policy" && window.policyInit) window.policyInit();
 }
 
 document.addEventListener("DOMContentLoaded", () => {

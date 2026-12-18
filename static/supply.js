@@ -139,7 +139,7 @@ function supRender(key) {
   document.getElementById("sup-diff-title").textContent = `인허가·착공·분양 차이${srcName}`;
   document.getElementById("sup-mtab-title").textContent = `월별 인허가·착공·분양${srcName}`;
   if (!src) {
-    for (const id of ["chart-sup1", "chart-sup2"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    for (const id of ["chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
     document.getElementById("sup-year-table").innerHTML = document.getElementById("sup-month-table").innerHTML = "";
     document.getElementById("re-note").textContent = "공급물량 자료를 아직 받지 못했습니다 (새로고침을 눌러 보세요).";
     return;
@@ -148,6 +148,7 @@ function supRender(key) {
   document.getElementById("chart-sup2").closest(".sup-panel").hidden = isGu;
   document.querySelector("#re-supply .sup-grid").hidden = isGu;
   supYearly(S, G, key, isGu);
+  const sizeNote = supSizeChart(key, isGu);
   if (isGu) { if (charts["chart-sup2"]) { charts["chart-sup2"].destroy(); delete charts["chart-sup2"]; } }
   else supMonthly(S, key);
   const lastN = Math.max(...Object.values(S).map((s) => s.last ?? -1));
@@ -160,7 +161,7 @@ function supRender(key) {
     `${lastD.slice(0, 4)}년은 ${+lastD.slice(5, 7)}월까지 합친 값입니다. ` +
     "국토부가 나중에 고친 값까지 반영된 최신 통계라, 처음 발표된 숫자를 모아 둔 사이트와는 일부 연도·월이 다를 수 있습니다." +
     (ended ? " 2026년 7월부터 광주·전남은 '전남광주'로 합쳐져 발표돼, 이 지역 값은 2026년 6월까지입니다." : "") +
-    supGuNote(isGu, G) + supProperNote(src);
+    supGuNote(isGu, G) + supProperNote(src) + sizeNote;
 }
 
 function supGuNote(isGu, G) {
@@ -266,6 +267,64 @@ function supDiffTable(S, yearRows, lastY) {
     `<td>${supN(tot((r) => r.ps))}</td><td>${ratioTot("p", "s") == null ? "–" : Math.round(ratioTot("p", "s") * 100) + "%"}</td>` +
     `<td>${supN(tot((r) => r.pb))}</td><td>${ratioTot("p", "b") == null ? "–" : Math.round(ratioTot("p", "b") * 100) + "%"}</td>` +
     `<td>${supN(tot((r) => r.sb))}</td></tr></tfoot></table>`;
+}
+
+/* ── 평형별 인허가 (연도별 선 5개, 전체 주택 기준, 시·도까지만) ─────────── */
+// 국토부 구분 40/60/85/135㎡ (사용자 결정). 색은 참조 사진: 대형 빨강, 중대형 파랑, 중소형 초록, 소형 주황
+const SUP_SIZE = [["초소형", "40㎡ 이하", "#a05cc8"], ["소형", "40~60㎡", "#f08c00"], ["중소형", "60~85㎡", "#2e9e57"],
+                  ["중대형", "85~135㎡", "#3d86c6"], ["대형", "135㎡ 초과", "#e0454f"]];
+const SUP_SIZE_FROM = 2008;   // 참조 사진처럼 2008년부터
+
+// 선 오른쪽 끝에 이름을 적는다. 겹치면 위아래로 조금씩 벌린다
+const supEndNames = {
+  id: "supEndNames",
+  afterDatasetsDraw(chart) {
+    const { ctx, chartArea: a } = chart, gap = 14;
+    const L = chart.data.datasets.map((ds, i) => {
+      const el = chart.getDatasetMeta(i).data.at(-1);
+      return el && { t: ds.short, c: ds.borderColor, x: el.x + 8, y: el.y };
+    }).filter(Boolean).sort((p, q) => p.y - q.y);
+    for (let i = 1; i < L.length; i++) L[i].y = Math.max(L[i].y, L[i - 1].y + gap);
+    const over = L.length ? L.at(-1).y - (a.bottom - 2) : 0;
+    if (over > 0) for (let i = L.length - 1, lim = a.bottom - 2; i >= 0; i--, lim -= gap) L[i].y = Math.min(L[i].y, lim);
+    ctx.save();
+    ctx.font = "700 12px Pretendard Variable, sans-serif";
+    ctx.textBaseline = "middle";
+    for (const l of L) { ctx.fillStyle = l.c; ctx.fillText(l.t, l.x, l.y); }
+    ctx.restore();
+  },
+};
+
+function supSizeChart(key, isGu) {
+  const S = re.data.series.supply_size, src = S && !isGu ? reSource("supply_size", key) : null;
+  const D = src && S.data[src], years = [];
+  if (D) for (let y = Math.max(re.y0, SUP_SIZE_FROM, D.from); y <= Math.min(re.y1, D.from + D.rows.length - 1); y++) years.push(y);
+  document.getElementById("sup-size-panel").hidden = !years.length;
+  if (charts["chart-sup3"]) { charts["chart-sup3"].destroy(); delete charts["chart-sup3"]; }
+  if (!years.length) return "";
+  const row = (y) => D.rows[y - D.from];
+  const lastY = D.from + D.rows.length - 1, lastM = +D.last.slice(5);
+  // 그해 아파트 인허가(위 차트 자료, 2007년부터)가 전체 주택에서 차지하는 비율. 올해는 평형별 자료와 같은 달까지만 더한다
+  const apt = (y) => {
+    const [st, vals] = re.data.series.supply_permit?.data[src] || [0, []];
+    let t = 0, n = 0;
+    for (let m = 0; m < (y === lastY ? lastM : 12); m++) { const v = vals[(y - 1986) * 12 + m - st]; if (v != null) { t += v; n++; } }
+    return n && row(y)?.[0] ? Math.round(t / row(y)[0] * 100) : null;
+  };
+  const sets = SUP_SIZE.map(([name, range, c], i) => ({ type: "line", short: name, label: `${name} (${range})`, data: years.map((y) => row(y)?.[i + 1] ?? null),
+    borderColor: c, backgroundColor: c, borderWidth: 2.5, pointRadius: 3.5, pointHoverRadius: 5.5, tension: 0 })).reverse();
+  const opts = supOptions();
+  opts.layout.padding.right = 52;
+  opts.plugins.tooltip.callbacks.footer = (its) => {
+    const y = years[its[0].dataIndex], p = apt(y);
+    return [`전체 주택 ${supN(row(y)?.[0])}호` + (y === lastY && lastM < 12 ? ` (${lastM}월까지)` : ""), ...(p == null ? [] : [`이 해는 아파트가 ${Math.min(p, 100)}%`])];
+  };
+  charts["chart-sup3"] = new Chart(document.getElementById("chart-sup3"),
+    { type: "line", data: { labels: years.map(String), datasets: sets }, options: opts, plugins: [supEndNames] });
+  document.getElementById("sup-size-title").textContent = `평형별 인허가 물량 (${years[0]}~${years.at(-1)}, 전체 주택 기준)`;
+  return " 평형별 인허가는 국토교통부 주택규모별 인허가실적이고, 전용면적 기준입니다. 아파트만 평형으로 나눈 공식 통계가 없어서" +
+    " 빌라·단독주택까지 넣은 전체 주택입니다 (점에 마우스를 올리면 그해 아파트 비율이 나옵니다)." +
+    (years.at(-1) === lastY && lastM < 12 ? ` ${lastY}년은 ${lastM}월까지입니다.` : "");
 }
 
 /* ── ③ 월별 표 + ④ 월별 착공·분양 막대 ───────────── */

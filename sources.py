@@ -78,8 +78,8 @@ def _ecos_date(freq: str, t: str) -> str:
     raise ValueError(freq)
 
 
-def fetch_ecos(key: str, stat: str, freq: str, item: str, start: date, end: date) -> Series:
-    out: Series = []
+def _ecos_rows(key: str, stat: str, freq: str, item: str, start: date, end: date) -> list[dict]:
+    out: list[dict] = []
     s = 1
     while True:
         parts = ["StatisticSearch", key, "json", "kr", s, s + ECOS_PAGE - 1, stat, freq,
@@ -92,15 +92,30 @@ def fetch_ecos(key: str, stat: str, freq: str, item: str, start: date, end: date
                 break
             raise SourceError(f"ECOS {res.get('CODE')}: {res.get('MESSAGE', '')[:200]}")
         body = data["StatisticSearch"]
-        for r in body["row"]:
-            v = (r.get("DATA_VALUE") or "").replace(",", "").strip()
-            if v and v not in ("-", "."):
-                out.append((_ecos_date(freq, r["TIME"]), float(v)))
+        out += body["row"]
         if s + ECOS_PAGE - 1 >= body["list_total_count"]:
             break
         s += ECOS_PAGE
-    out.sort()
     return out
+
+
+def _ecos_value(r: dict) -> float | None:
+    v = (r.get("DATA_VALUE") or "").replace(",", "").strip()
+    return float(v) if v and v not in ("-", ".") else None
+
+
+def fetch_ecos(key: str, stat: str, freq: str, item: str, start: date, end: date) -> Series:
+    return sorted((_ecos_date(freq, r["TIME"]), v) for r in _ecos_rows(key, stat, freq, item, start, end)
+                  if (v := _ecos_value(r)) is not None)
+
+
+def fetch_ecos_regions(key: str, stat: str, freq: str, item: str, start: date, end: date) -> dict[str, Series]:
+    """두 번째 분류가 지역인 통계표를 한 번에: {'서울': [(날짜, 값), ...], ...}"""
+    out: dict[str, Series] = {}
+    for r in _ecos_rows(key, stat, freq, item, start, end):
+        if (v := _ecos_value(r)) is not None:
+            out.setdefault((r.get("ITEM_NAME2") or "").strip(), []).append((_ecos_date(freq, r["TIME"]), v))
+    return {k: sorted(v) for k, v in out.items()}
 
 
 # ── FRED ────────────────────────────────────────────────────────────
