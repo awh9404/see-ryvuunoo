@@ -32,10 +32,23 @@ jobs:
       - name: 지난번까지 받은 것 가져오기
         run: |
           mkdir -p cache
-          if git fetch --depth=1 origin molit-data; then
+          # 깃허브 접속이 잠깐 안 될 때 '처음 실행'으로 착각해 쌓아 둔 자료를 덮어쓰지 않게 (2026-12-19 거래량 자료가 이렇게 지워짐):
+          # 브랜치가 정말 없을 때(ls-remote 결과 2)만 처음부터, 접속이 안 되면 이번 실행은 멈춘다
+          set +e
+          for i in 1 2 3 4 5; do
+            git ls-remote --exit-code --heads origin molit-data > /dev/null; rc=$?
+            [ $rc -eq 0 ] || [ $rc -eq 2 ] && break
+            sleep 30
+          done
+          set -e
+          if [ $rc -eq 0 ]; then
+            for i in 1 2 3 4 5; do git fetch --depth=1 origin molit-data && break; sleep 30; done
             git show FETCH_HEAD:molit_state.json > cache/molit.json
-          else
+          elif [ $rc -eq 2 ]; then
             echo "처음 실행: 저장된 자료 없음"
+          else
+            echo "::error::깃허브 접속 실패 — 저장된 자료를 못 가져와서 이번 실행은 건너뜀 (덮어쓰기 방지)"
+            exit 1
           fi
       - name: 거래량 받기 (최대 25분)
         env:
