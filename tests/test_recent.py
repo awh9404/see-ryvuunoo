@@ -47,6 +47,7 @@ class UpdateTest(unittest.TestCase):
         r = recent.update(None, {"cpi": "2026-11"}, "2026-12-14 07:00")
         self.assertEqual(r["items"]["cpi"]["seen_at"], "2026-12-14 07:00")
         self.assertEqual(r["items"]["cpi"]["name"], "소비자물가")
+        self.assertTrue(r["items"]["cpi"]["first"])   # 처음 기록은 발표일이 아님
 
     def test_same_period_keeps_time(self):
         r1 = recent.update(None, {"cpi": "2026-11"}, "2026-12-14 07:00")

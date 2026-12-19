@@ -99,6 +99,8 @@ def update(prev: dict | None, periods: dict[str, str], now: str) -> dict:
         p = periods.get(key)
         if p and (not o or p > o.get("period", "")):
             items[key] = {"name": name, "freq": freq, "period": p, "seen_at": now}
+            if not o:   # 처음 기록: 이때 발표된 게 아니라 기록을 시작한 때라서 날짜 줄에는 찍지 않는다
+                items[key]["first"] = True
         elif o:                                   # 그대로이거나, 이번에 자료가 빠졌거나 뒤로 갔으면 이전 기록 유지
             items[key] = {**o, "name": name, "freq": freq}
     return {"version": VERSION, "items": items}

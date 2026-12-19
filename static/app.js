@@ -750,10 +750,12 @@ function seg(sel, key, attr, render, parse = (v) => v) {
   });
 }
 
-/* ── 위쪽 탭 (주소 끝 #economy / #realestate / #policy / #schedule 로 기억) ─ */
+/* ── 위쪽 탭 (주소 끝 #economy / #realestate / #policy 로 기억) ─ */
 function showTab() {
-  const tabs = ["economy", "realestate", "policy", "schedule"];
+  const tabs = ["economy", "realestate", "policy"];
   const name = tabs.find((t) => location.hash === `#${t}`) || "economy";
+  // 예전 '공표일정' 탭 주소: 경제지표 화면 위 날짜 줄에서 지표일정을 펼쳐 준다
+  if (location.hash === "#schedule" && window.recentOpen) window.recentOpen("sched");
   for (const t of tabs) {
     $(`#tab-${t}`).hidden = t !== name;
     $(`#tab-btn-${t}`).setAttribute("aria-selected", String(t === name));
