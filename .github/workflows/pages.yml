@@ -40,9 +40,11 @@ jobs:
           ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           KOSIS_API_KEY: ${{ secrets.KOSIS_API_KEY }}
+          DATAGOKR_TRADE_KEY: ${{ secrets.DATAGOKR_TRADE_KEY }}   # 청약홈 분양 공고 (K-apt와 같은 키)
           PREV_CACHE_URL: ${{ steps.pages.outputs.base_url }}/cache.json
           PREV_KB_URL: ${{ steps.pages.outputs.base_url }}/kb.json
           PREV_RECENT_URL: ${{ steps.pages.outputs.base_url }}/recent.json
+          PREV_APPLYHOME_URL: ${{ steps.pages.outputs.base_url }}/applyhome.json
         run: python -u build.py   # -u: 진행 상황을 바로바로 기록
       - uses: actions/upload-pages-artifact@v3
         with:

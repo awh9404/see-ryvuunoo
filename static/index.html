@@ -16,6 +16,7 @@
 <script src="grade.js" defer></script>
 <script src="school.js" defer></script>
 <script src="migration.js" defer></script>
+<script src="life.js" defer></script>
 <script src="recent.js" defer></script>
 <script src="policy.js" defer></script>
 </head>
@@ -328,6 +329,7 @@
     <div class="re-subtabs" id="re-subtabs" role="tablist" aria-label="부동산 보기">
       <button type="button" role="tab" data-sub="multi" aria-selected="true">멀티차트</button>
       <button type="button" role="tab" data-sub="supplyvol" aria-selected="false">공급물량</button>
+      <button type="button" role="tab" data-sub="life" aria-selected="false">생활권</button>
       <button type="button" role="tab" data-sub="conv" aria-selected="false">전월세전환율</button>
       <button type="button" role="tab" data-sub="deals" aria-selected="false">거래량</button>
       <button type="button" role="tab" data-sub="khai" aria-selected="false">구입부담</button>
@@ -418,6 +420,11 @@
           <div class="sup-scroll sch-scroll" id="sch-t-mid"></div>
         </div>
       </div>
+    </div>
+    <div id="re-life" hidden>
+      <!-- 생활권: 왼쪽 목록에서 여러 지역 체크 → 입주물량 쌓기 + 적정 수요 + 지역별 KB 매매·전세 선 (life.js) -->
+      <div class="life-picks" id="life-picks" role="group" aria-label="고른 지역과 보여줄 선"></div>
+      <div class="chart-box re-chart" id="life-chart-box" hidden><canvas id="chart-life" aria-label="고른 지역들의 연도별 입주물량 합계와 KB 매매·전세지수"></canvas></div>
     </div>
     <div id="re-mig" hidden>
       <!-- 인구이동 (참고 사진: 왼쪽 표 + 오른쪽 TOP 10 막대). 최신 연도만 (사용자 요청) -->

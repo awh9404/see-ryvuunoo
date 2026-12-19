@@ -228,6 +228,19 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
 .chart-box.re-chart.re-chart2 { height: min(56vh, 520px); }
 .re-main [hidden] { display: none !important; }
 
+/* 생활권 (부동산 > 생활권): 고른 지역 줄 */
+.life-picks { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.life-row { display: inline-flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; border: 1px solid var(--rule);
+  border-radius: 999px; background: var(--surface); font-size: .88rem; }
+.life-row b { font-weight: 700; margin-right: 2px; white-space: nowrap; }
+.life-row .re-chip { padding: 4px 10px; }
+.life-dot { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+.life-none { font-size: .78rem; color: var(--muted); padding: 0 6px; }
+.life-x { border: 0; background: none; color: var(--muted); font-size: 1.1rem; line-height: 1; padding: 2px 8px; cursor: pointer; border-radius: 999px; }
+.life-x:hover { color: var(--ink); background: var(--surface-2); }
+.life-empty { color: var(--muted); font-size: .9rem; margin: 6px 0; }
+.life-msg { width: 100%; color: var(--muted); font-size: .82rem; margin: 0; }
+
 /* 공급물량 (부동산 > 공급물량) */
 .sup-row { margin-top: 12px; }
 .sup-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px; margin-top: 12px; }

@@ -34,6 +34,7 @@ const RE_SUBS = {
   deals: ["deal_trade", "deal_jeonse", "deal_wolse"],
   khai: ["khai"],
   supplyvol: [],   // 공급물량: 차트·표 네 칸을 supply.js가 따로 그린다
+  life: [],   // 생활권: 여러 지역을 체크해 입주물량을 합치는 차트를 life.js가 따로 그린다
   conv: ["conv", "mort_rate", "jeonse_rate"],   // 아래에 '전환율−전세금리 차이 · 월세거래비율' 차트가 하나 더 붙음
   outlook: ["sale_outlook", "jeonse_outlook"],
   grade: [],    // 급지: 동 단위 급지표를 grade.js가 따로 그린다
@@ -71,7 +72,7 @@ const re = {
   region: null,          // 처음엔 아무 지역도 고르지 않은 상태 (사용자 요청)
   sub: "multi",          // 지금 보고 있는 하위탭
   // 탭마다 켜 둔 자료 (탭을 바꿔도 각자 기억)
-  onBy: { multi: new Set(["sale", "jeonse", "ipju"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]),
+  onBy: { multi: new Set(["sale", "jeonse", "ipju"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), life: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]),
     outlook: new Set(["sale_outlook", "jeonse_outlook"]), school: new Set(), grade: new Set(), migration: new Set() },
   get on() { return this.onBy[this.sub]; },
   y0: 2000, m0: 1, y1: null, m1: null,
@@ -127,12 +128,16 @@ function reTree() {
     const ia = RE_TOP_ORDER.indexOf(a.name), ib = RE_TOP_ORDER.indexOf(b.name);
     return pb - pa || (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
   });
+  // 생활권 탭에서는 여러 곳을 고르는 체크 상자, 다른 탭은 하나만 고르는 동그라미
+  const pick = (r, id) => re.sub === "life"
+    ? `<input type="checkbox" name="re-life" id="${id}" value="${esc(r.key)}"${LIFE.keys.includes(r.key) ? " checked" : ""}>`
+    : `<input type="radio" name="re-region" id="${id}" value="${esc(r.key)}"${r.key === re.region ? " checked" : ""}>`;
   const node = (r, depth) => {
     const has = (kids[r.key] || []).length > 0, open = re.open.has(r.key);
     const id = "re-r-" + r.key.replace(/[^\w가-힣]/g, "_");
     let h = `<div class="re-node${r.agg ? " agg" : ""}">` +
       `<button type="button" class="tw${has ? "" : " leaf"}" data-tw="${esc(r.key)}" aria-label="${esc(r.name)} ${open ? "접기" : "펼치기"}" aria-expanded="${open}">${open ? "−" : "+"}</button>` +
-      `<label for="${id}"><input type="radio" name="re-region" id="${id}" value="${esc(r.key)}"${r.key === re.region ? " checked" : ""}><span>${esc(reName(r))}</span>${rePopTag(r)}</label></div>`;
+      `<label for="${id}">${pick(r, id)}<span>${esc(reName(r))}</span>${rePopTag(r)}</label></div>`;
     if (has && open) h += `<div class="re-kids">${kids[r.key].map((k) => node(k, depth + 1)).join("")}</div>`;
     return h;
   };
@@ -144,7 +149,7 @@ function reTree() {
       const id = "re-r-" + r.key.replace(/[^\w가-힣]/g, "_");
       const path = r.parent ? reTitle(r.parent) : "";
       return `<div class="re-node"><button type="button" class="tw leaf" tabindex="-1" aria-hidden="true"></button>` +
-        `<label for="${id}"><input type="radio" name="re-region" id="${id}" value="${esc(r.key)}"${r.key === re.region ? " checked" : ""}>` +
+        `<label for="${id}">${pick(r, id)}` +
         `<span>${esc(reName(r))}</span>${rePopTag(r)}<span class="re-path">${esc(path)}</span></label></div>`;
     }).join("") : `<p class="note">'${esc(q)}'에 맞는 지역이 없습니다.</p>`;
   } else {
@@ -155,7 +160,7 @@ function reTree() {
 /* ── 데이터 선택 버튼 ───────────────────────────── */
 function reChips() {
   const box = document.getElementById("re-chips");
-  if (!re.region) { box.hidden = true; box.innerHTML = ""; return; }   // 지역을 고르기 전엔 버튼도 없음
+  if (!re.region || re.sub === "life") { box.hidden = true; box.innerHTML = ""; return; }   // 지역을 고르기 전엔 버튼도 없음
   box.hidden = RE_SUBS[re.sub].length < 2;   // 선이 하나뿐이거나(구입부담) 아직 자료가 없는 탭은 버튼을 숨긴다
   box.innerHTML = RE_SERIES.filter(([sid]) => re.data.series[sid] && reInSub(sid)).map(([sid, name, color]) => {
     const src = reSource(sid, re.region), has = !!src;
@@ -205,6 +210,17 @@ function reRender() {
   document.getElementById("re-y0").closest(".re-block").hidden = re.sub === "school" || re.sub === "grade" || re.sub === "migration";
   const mig = re.sub === "migration";   // 인구이동 탭은 표 + TOP 10 막대 (migration.js)
   if (!mig || !key) { document.getElementById("re-mig").hidden = true; migClear(); }
+  // 생활권 탭은 왼쪽에서 고른 한 지역이 아니라 체크한 여러 지역으로 그린다 (life.js)
+  const life = re.sub === "life";
+  document.getElementById("re-life").hidden = !life;
+  if (!life) lifeClear();
+  else {
+    for (const id of ["chart-re", "chart-re2", "chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    schClear();
+    for (const id of ["re-conv2", "re-supply", "re-school", "re-grade", "re-chart-box"]) document.getElementById(id).hidden = true;
+    lifeRender();
+    return;
+  }
   if (!key) {
     // 아직 지역을 고르지 않음: 그래프 없이 안내만
     for (const id of ["chart-re", "chart-re2", "chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
@@ -273,9 +289,9 @@ function reRender() {
       const toYm = re.y1 * 12 + re.m1, latest = toYm >= (re.lastYm || 0);
       const bars = [];
       d.actual.forEach((a, i) => {
-        const y = d.from + i, p = d.plan[i], x = `${y}-07-01`;
-        if (!(a + p) || x < from || (x > to && !(latest && y >= re.y1))) return;
-        bars.push({ y, a, p, x });
+        const y = d.from + i, p = d.plan[i], s = d.sale?.[i] || 0, x = `${y}-07-01`;
+        if (!(a + p + s) || x < from || (x > to && !(latest && y >= re.y1))) return;
+        bars.push({ y, a, p, s, x });
       });
       if (!bars.length) continue;
       const lab = src !== key ? `${name}(${reLast(src)})` : name;
@@ -283,17 +299,17 @@ function reRender() {
       scales.y_ipju = { display: false, beginAtZero: true, grace: "4%" };
       const last = bars.at(-1);
       sets.push({
-        type: "bar", label: lab, short: lab, data: bars.map((b) => ({ x: b.x, y: b.a + b.p })), yAxisID: "y_ipju",
-        backgroundColor: bars.map((b) => alpha(color, b.p ? 0.4 : 0.85)), borderColor: color,
-        borderWidth: bars.map((b) => (b.p ? 1 : 0)), borderSkipped: "bottom",
+        type: "bar", label: lab, short: lab, data: bars.map((b) => ({ x: b.x, y: b.a + b.p + b.s })), yAxisID: "y_ipju",
+        backgroundColor: bars.map((b) => (b.s ? reStripe(color) : alpha(color, b.p ? 0.4 : 0.85))), borderColor: color,
+        borderWidth: bars.map((b) => (b.p || b.s ? 1 : 0)), borderSkipped: "bottom",
         barPercentage: 0.85, categoryPercentage: 0.9, order: 99,   // 선 뒤에 깔리게
         unit: "세대", valueFmt: (v) => `${Math.round(v).toLocaleString("ko-KR")}세대`,
         labelNote: (x) => {
           const b = bars.find((q) => q.x === x) || {};
-          const cut = half && +half.slice(0, 4) === b.y && +half.slice(5) < 12 ? `, ${+half.slice(5)}월까지` : "";
-          return b.p ? (b.a ? ` (${b.y}년: 실적 ${b.a.toLocaleString("ko-KR")} + 예정 ${b.p.toLocaleString("ko-KR")}${cut})` : ` (${b.y}년 예정${cut})`) : ` (${b.y}년)`;
+          const cut = !b.s && half && +half.slice(0, 4) === b.y && +half.slice(5) < 12 ? `, ${+half.slice(5)}월까지` : "";
+          return ipjuParts(b).replace(/\)$/, `${cut})`);
         },
-        endText: `${lab} ${last.y}${last.p ? "(예정)" : ""} ${(last.a + last.p).toLocaleString("ko-KR")}세대`,
+        endText: `${lab} ${last.y}${last.s ? "(분양)" : last.p ? "(예정)" : ""} ${(last.a + last.p + last.s).toLocaleString("ko-KR")}세대`,
       });
       // 적정 공급 = 주민등록인구(최신 달) × 0.5% (사용자가 정한 기준). 막대와 같은 눈금 위에 가로 점선
       const ok = ipjuProper(src);
@@ -449,6 +465,24 @@ function loanNote() {
     " 은행만 센 값이라 새마을금고·상호금융·저축은행 등은 빠져 있습니다.";
 }
 
+// 청약홈 분양 공고로 센 해의 입주물량 막대: 옅은 바탕 + 빗금 (공식 입주예정과 구분, 생활권 탭도 같이 씀)
+const reStripes = {};
+function reStripe(color) {
+  if (reStripes[color]) return reStripes[color];
+  const c = document.createElement("canvas"); c.width = c.height = 8;
+  const g = c.getContext("2d");
+  g.fillStyle = alpha(color, 0.2); g.fillRect(0, 0, 8, 8);
+  g.strokeStyle = alpha(color, 0.9); g.lineWidth = 1.6;
+  g.beginPath(); g.moveTo(-2, 10); g.lineTo(10, -2); g.moveTo(-2, 2); g.lineTo(2, -2); g.moveTo(6, 10); g.lineTo(10, 6); g.stroke();
+  return (reStripes[color] = g.createPattern(c, "repeat"));
+}
+// 입주물량 막대 한 해의 설명: (2028년: 예정 8,116 + 분양 공고 3,864)
+function ipjuParts(b) {
+  const n = (v) => v.toLocaleString("ko-KR");
+  const parts = [[b.a, "실적"], [b.p, "예정"], [b.s, "분양 공고"]].filter(([v]) => v).map(([v, t]) => `${t} ${n(v)}`);
+  return parts.length > 1 || !b.a ? ` (${b.y}년: ${parts.join(" + ")})` : ` (${b.y}년)`;
+}
+
 // 적정 공급(세대/년) = 주민등록인구(최신 달) × 0.5%. 인구 자료가 없으면 null
 function ipjuProper(key) {
   const p = re.pop?.[key];
@@ -467,8 +501,16 @@ function ipjuNote() {
   return " 입주물량: 공동주택관리정보시스템(K-apt) 단지의 사용승인일·세대수를 시·군·구별로 더한 값(연도별, 실제 입주보다 0~2달 이를 수 있음)." +
     " 아파트·주상복합만, 분양·임대 모두 포함, 도시형생활주택 제외. K-apt에 없는 작은 단지는 빠지며, 재건축으로 없어진 옛 단지가 없어 2005년부터 보여줍니다." +
     (until ? ` 옅은 막대는 한국부동산원·부동산R114 입주예정물량(${until}까지)이 섞인 해입니다.` : "") +
-    proper +
+    ipjuSaleNote(s) + proper +
     " K-apt 원본에 세대수가 두 번 더해진 단지는 호수로 바로잡았습니다.";
+}
+
+// 빗금 막대(청약홈 분양 공고) 안내: 멀티차트·생활권 같이 씀
+function ipjuSaleNote(s) {
+  if (!s?.sale_after) return "";
+  const [y, m] = s.sale_after.split("-").map(Number);
+  const next = m === 12 ? `${y + 1}.01` : `${y}.${String(m + 1).padStart(2, "0")}`;
+  return ` 빗금 막대는 ${next}부터 청약홈 분양 공고(한국부동산원)의 입주예정월로 센 물량입니다. 청약으로 파는 세대만 세서 재건축 조합원 몫·임대가 빠져 실제보다 적을 수 있고, 아직 분양하지 않은 단지는 들어 있지 않습니다(분양이 나올수록 늘어남).`;
 }
 
 // 미래전망 탭 안내
@@ -704,11 +746,12 @@ async function reInit() {
         for (const g of re.data.regions.filter((r) => /개구$/.test(r.name))) {
           const gu = re.data.regions.filter((r) => r.parent === g.key), list = gu.map((r) => data[r.key]);
           if (!gu.length || list.some((d) => !d)) continue;
-          const sum = (k) => list[0][k].map((_, i) => list.reduce((a, d) => a + d[k][i], 0));
-          data[g.key] = { from: list[0].from, actual: sum("actual"), plan: sum("plan") };
+          const sum = (k) => list[0].actual.map((_, i) => list.reduce((a, d) => a + (d[k]?.[i] || 0), 0));
+          data[g.key] = { from: list[0].from, actual: sum("actual"), plan: sum("plan"), sale: sum("sale") };
           if (re.pop && re.pop[g.key] == null && gu.every((r) => re.pop[r.key])) re.pop[g.key] = gu.reduce((a, r) => a + re.pop[r.key], 0);
         }
-        re.data.series.ipju = { meta: { unit: "세대", source: "K-apt" }, data, plan_until: q.plan_until, plan_file: q.plan_file };
+        re.data.series.ipju = { meta: { unit: "세대", source: "K-apt" }, data, plan_until: q.plan_until, plan_file: q.plan_file,
+          sale_after: q.sale_after };   // sale_after: 이 달 뒤부터는 청약홈 분양 공고로 센 물량 (빗금 막대)
       }
     } catch { /* 입주물량을 못 받아도 나머지는 그대로 */ }
     // 급지 (grade.js): 다 오면 급지 탭을 다시 그린다
@@ -742,6 +785,7 @@ async function reInit() {
     }
   });
   document.getElementById("re-tree").addEventListener("change", (e) => {
+    if (e.target.name === "re-life") { lifeToggle(e.target.value, e.target.checked); reTree(); reRender(); return; }
     if (e.target.name !== "re-region") return;
     re.region = e.target.value;
     // 선택한 지역의 상위들을 펼쳐 둠
@@ -753,7 +797,7 @@ async function reInit() {
     const b = e.target.closest("[data-sub]"); if (!b || b.dataset.sub === re.sub) return;
     re.sub = b.dataset.sub;
     for (const x of document.querySelectorAll("#re-subtabs [data-sub]")) x.setAttribute("aria-selected", String(x === b));
-    reChips(); reRender();
+    reTree(); reChips(); reRender();   // reTree: 생활권 탭을 드나들면 지역 목록이 체크 상자 ↔ 동그라미로 바뀜
   });
   document.getElementById("re-chips").addEventListener("click", (e) => {
     const b = e.target.closest(".re-chip"); if (!b || b.disabled) return;

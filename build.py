@@ -14,6 +14,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import applyhome
 import dataset
 import grade
 import kapt
@@ -132,6 +133,30 @@ def main() -> int:
             print("학군 자료가 아직 없습니다 (school.yml이 받는 중)")
     except Exception as e:  # noqa: BLE001
         print(f"[학군 실패] 학군 화면 자료를 만들지 못했습니다 ({type(e).__name__}). 다른 탭은 그대로 배포합니다.")
+    # 청약홈 분양 공고(입주예정 파일이 끝난 뒤의 입주물량): 요청 3번이라 여기서 바로 받는다.
+    # 못 받으면 지난번 사이트의 applyhome.json(다음 실행용으로 같이 올려 둠)을 쓰고, 그것도 없으면 이 막대만 빠진다.
+    ah = None
+    try:
+        key = applyhome.get_key()
+        if not key:
+            raise RuntimeError("data.go.kr 키 없음")
+        ah = applyhome.fetch(key)
+        print(f"청약홈 분양 공고: {len(ah['rows'])}건")
+    except Exception as e:  # noqa: BLE001
+        print(f"[청약홈 받기 실패] {type(e).__name__}. 지난번 자료를 씁니다.")
+        ah_url = os.environ.get("PREV_APPLYHOME_URL")
+        if ah_url:
+            try:
+                with urllib.request.urlopen(ah_url, timeout=60) as r:
+                    ah = json.loads(r.read().decode("utf-8"))
+            except Exception as e2:  # noqa: BLE001
+                print(f"이전 applyhome.json 없음({e2})")
+        else:
+            ah = applyhome.load_cache()
+    if ah and isinstance(ah.get("rows"), list):
+        (OUT / "applyhome.json").write_text(json.dumps(ah, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    else:
+        ah = None
     # 입주물량(멀티차트 막대): 단지 받기는 kapt.yml(매일)이 맡고, 여기서는 화면용으로만 바꾼다. 실패해도 다른 화면은 그대로.
     kst = None
     if os.environ.get("GITHUB_ACTIONS"):
@@ -139,7 +164,8 @@ def main() -> int:
     try:
         kst = kapt.mirror() if os.environ.get("GITHUB_ACTIONS") else kapt.load_cache()
         if kst:
-            (OUT / "ipju.json").write_text(json.dumps(kapt.output(kst), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            (OUT / "ipju.json").write_text(json.dumps(kapt.output(kst, sale_rows=ah["rows"] if ah else None),
+                                                      ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
             print(f"입주물량 진행: {kapt.progress(kst)}")
         else:
             print("입주물량 자료가 아직 없습니다 (kapt.yml이 받는 중)")

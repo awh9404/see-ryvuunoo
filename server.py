@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import applyhome
 import dataset
 import grade
 import kapt
@@ -134,8 +135,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/ipju":
             # 입주물량: K-apt 단지 받기는 GitHub(kapt.yml)가 하고, 여기서는 복사해 온 것을 화면용으로만 바꾼다
             kapt.refresh_in_background(float(load_config().get("cache_hours", 6)))
+            applyhome.refresh_in_background()   # 청약홈 분양 공고 (먼 미래 입주물량), 하루 한 번
             st = kapt.load_cache()
-            data = kapt.output(st) if st else {"series": {}, "errors": ["아직 받은 K-apt 단지 자료가 없습니다"]}
+            sale = (applyhome.load_cache() or {}).get("rows")
+            data = kapt.output(st, sale_rows=sale) if st else {"series": {}, "errors": ["아직 받은 K-apt 단지 자료가 없습니다"]}
             self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
                        "application/json; charset=utf-8")
             return

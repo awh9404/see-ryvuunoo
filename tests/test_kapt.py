@@ -130,6 +130,17 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(d["plan"][i + 1], 500)
         self.assertEqual(o["plan_until"], "2027-03")
 
+    def test_plan_keeps_other_complex_with_same_brand(self):
+        # 지역·브랜드 이름만 같은 다른 단지를 '이미 입주'로 잘못 보고 빼면 안 된다 (2026-12-19 점검에서 찾음)
+        s = self.state({"A": {"bjd": "2635010100", "use": "20261015", "da": 2451, "ho": 2451, "kind": "아파트",
+                              "name": "힐스테이트메디알레아파트"},
+                        "B": {"bjd": "2635010100", "use": "20261115", "da": 753, "ho": 753, "kind": "아파트",
+                              "name": "평택화양동문디이스트"}})
+        plan = [{"sgg": "26350", "ym": "2027-04", "n": 299, "name": "힐스테이트 DMC"},
+                {"sgg": "26350", "ym": "2027-04", "n": 999, "name": "신영지웰 평택화양"}]
+        d = self.out(s, plan)["series"]["부산광역시/해운대구"]
+        self.assertEqual(d["plan"][2027 - kapt.FROM_YEAR], 1298)
+
 
 class UpdateTest(unittest.TestCase):
     def setUp(self):

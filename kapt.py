@@ -334,6 +334,14 @@ def _bigrams(s: str) -> set:
     return {s[i:i + 2] for i in range(len(s) - 1)}
 
 
+def same_name(a: set, b: set) -> bool:
+    """이름이 같은 단지인지: 두 글자 조각이 3개 이상 겹치고, 짧은 쪽 이름의 60% 이상이 겹쳐야 한다.
+    (3개만 보면 '힐스테이트 DMC'↔'힐스테이트메디알레', '평택화양 신영지웰'↔'평택화양동문'처럼
+    지역·브랜드만 같은 다른 단지를 같은 단지로 봐서 예정 물량이 빠졌다. 2026-12-19 점검에서 찾음)"""
+    k = len(a & b)
+    return k >= 3 and k >= 0.6 * min(len(a), len(b))
+
+
 def _months(ym: str) -> int:
     return int(ym[:4]) * 12 + int(ym[5:7]) - 1
 
@@ -351,9 +359,11 @@ def complete_sgg(state: dict) -> set[str]:
     return {s for s in total if have.get(s, 0) == total[s]}
 
 
-def output(state: dict, plan: list[dict] | None = None, today: date | None = None) -> dict:
-    """{'series': {지역 경로: {'from': 2005, 'actual': [...], 'plan': [...]}}} — 연도별 세대수.
-    다 받은 시군구만 내고, 위 지역(시·도, 구가 있는 시)은 아래 시군구가 다 받아졌을 때 합계."""
+def output(state: dict, plan: list[dict] | None = None, today: date | None = None, sale_rows: list[dict] | None = None) -> dict:
+    """{'series': {지역 경로: {'from': 2005, 'actual': [...], 'plan': [...], 'sale': [...]}}} — 연도별 세대수.
+    다 받은 시군구만 내고, 위 지역(시·도, 구가 있는 시)은 아래 시군구가 다 받아졌을 때 합계.
+    sale_rows: 청약홈 분양 공고(applyhome.py). 입주예정 파일(plan)이 끝난 다음 달부터만 'sale'로 센다."""
+    import applyhome
     import molit
     today = today or date.today()
     names = load_names()
@@ -382,12 +392,32 @@ def output(state: dict, plan: list[dict] | None = None, today: date | None = Non
         if p["sgg"] not in done or _months(p["ym"]) < cut:
             continue
         pm, pb = _months(p["ym"]), _bigrams(p["name"])
-        if any(abs(m - pm) <= 6 and (n == p["n"] or len(b & pb) >= 3) for m, n, b in units.get(p["sgg"], [])):
+        if any(abs(m - pm) <= 6 and (n == p["n"] or same_name(b, pb)) for m, n, b in units.get(p["sgg"], [])):
             continue
         y = int(p["ym"][:4])
         planned.setdefault(p["sgg"], {})
         planned[p["sgg"]][y] = planned[p["sgg"]].get(y, 0) + p["n"]
-    last = max([today.year] + [y for d in planned.values() for y in d])
+    # 분양 공고: 입주예정 파일이 끝난 다음 달부터 (같은 기간을 두 자료로 세지 않게)
+    plan_until = max((p["ym"] for p in plan), default=None)
+    sale_after = plan_until or f"{today.year}-{today.month:02d}"
+    sold: dict[str, dict[int, int]] = {}
+    plans: dict[str, list] = {}
+    for p in plan:
+        plans.setdefault(p["sgg"], []).append((_months(p["ym"]), p["n"], _bigrams(p["name"])))
+    for p in applyhome.pick(sale_rows or [], names, now_address):
+        if p["sgg"] not in done or p["ym"] <= sale_after:
+            continue
+        # 입주예정 파일에 이미 있는 단지(입주가 밀려 공고의 입주월이 파일 끝을 넘은 것)는 두 번 안 셈:
+        # 같은 시군구, 입주월 1년 안, 세대수가 같거나 / 이름이 거의 같고(90%) 세대수 차이 10% 안
+        sm, sb = _months(p["ym"]), _bigrams(p["name"])
+        if any(abs(m - sm) <= 12 and (n == p["n"] or (len(b & sb) >= 0.9 * max(1, min(len(b), len(sb)))
+                                                          and abs(n - p["n"]) <= 0.1 * max(n, p["n"])))
+               for m, n, b in plans.get(p["sgg"], [])):
+            continue
+        y = int(p["ym"][:4])
+        sold.setdefault(p["sgg"], {})
+        sold[p["sgg"]][y] = sold[p["sgg"]].get(y, 0) + p["n"]
+    last = max([today.year] + [y for d in planned.values() for y in d] + [y for d in sold.values() for y in d])
     sums: dict[str, list[dict]] = {}
     members: dict[str, set] = {}
     for s, nm in names.items():
@@ -395,16 +425,19 @@ def output(state: dict, plan: list[dict] | None = None, today: date | None = Non
         for i in range(1, len(path) + 1):
             p = "/".join(path[:i])
             members.setdefault(p, set()).add(s)
-            a, b = sums.setdefault(p, [{}, {}])
+            a, b, c = sums.setdefault(p, [{}, {}, {}])
             for y, v in actual.get(s, {}).items():
                 a[y] = a.get(y, 0) + v
             for y, v in planned.get(s, {}).items():
                 b[y] = b.get(y, 0) + v
+            for y, v in sold.get(s, {}).items():
+                c[y] = c.get(y, 0) + v
     years = range(FROM_YEAR, last + 1)
-    series = {p: {"from": FROM_YEAR, "actual": [a.get(y, 0) for y in years], "plan": [b.get(y, 0) for y in years]}
-              for p, (a, b) in sums.items() if members[p] <= done}
+    series = {p: {"from": FROM_YEAR, "actual": [a.get(y, 0) for y in years], "plan": [b.get(y, 0) for y in years],
+                  "sale": [c.get(y, 0) for y in years]}
+              for p, (a, b, c) in sums.items() if members[p] <= done}
     return {"series": series, "progress": progress(state), "plan_file": portal.path("plan").name if plan else None,
-            "plan_until": max((p["ym"] for p in plan), default=None)}
+            "plan_until": plan_until, "sale_after": sale_after if sold else None}
 
 
 def load_cache() -> dict | None:
