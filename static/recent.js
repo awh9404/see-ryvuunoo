@@ -199,8 +199,7 @@
 
   async function load() {
     try {
-      const url = window.STATIC_RECENT_URL ? `${window.STATIC_RECENT_URL}?t=${Date.now()}` : "/api/recent";
-      const r = await fetch(url);
+      const r = await fetch(window.STATIC_RECENT_URL || "/api/recent", { cache: "no-cache" });
       if (!r.ok) throw new Error(r.status);
       items = Object.entries((await r.json()).items || {}).map(([key, it]) => ({ ...it, key }));
     } catch {

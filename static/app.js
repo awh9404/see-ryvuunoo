@@ -721,17 +721,28 @@ function renderAll() {
   renderGrowth(); renderLong(); renderMoney(); renderSurvey(); renderMortgage(); renderUsCpi(); renderUsPce(); renderUsOil(); renderUsJob();
 }
 
+// 받는 중이거나 받아 둔 경제지표 자료. 부동산 탭도 이것을 같이 써서 같은 큰 파일을 두 번 받지 않는다.
+let dataReq = null;
+function fetchData(force = false) {
+  // 정적 사이트(GitHub Pages)에서는 매일 만들어 둔 data.json을, 내 PC 서버에서는 /api/data를 읽는다.
+  // no-cache: 브라우저가 가진 것이 최신인지 사이트에 물어보고, 바뀌었을 때만 새로 받는다.
+  const url = window.STATIC_DATA_URL || "/api/data" + (force ? "?refresh=1" : "");
+  const req = fetch(url, { cache: "no-cache" }).then(async (r) => {
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.error || r.statusText);
+    return body;
+  });
+  req.catch(() => { if (dataReq === req) dataReq = null; });   // 실패하면 다음에 다시 받게
+  dataReq = req;
+  return req;
+}
+window.getEconData = () => dataReq || fetchData();
+
 async function load(force = false) {
   const btn = $("#refresh");
   btn.disabled = true; btn.textContent = "받아오는 중…";
   try {
-    // 정적 사이트(GitHub Pages)에서는 매일 만들어 둔 data.json을, 내 PC 서버에서는 /api/data를 읽는다
-    const url = window.STATIC_DATA_URL ? `${window.STATIC_DATA_URL}?t=${Date.now()}`
-                                       : "/api/data" + (force ? "?refresh=1" : "");
-    const r = await fetch(url);
-    const body = await r.json();
-    if (!r.ok) throw new Error(body.error || r.statusText);
-    state.data = body;
+    state.data = await fetchData(force);
     renderAll();
     if (window.policyNews) window.policyNews();
   } catch (e) {

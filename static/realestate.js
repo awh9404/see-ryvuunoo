@@ -630,12 +630,12 @@ async function reInit() {
   if (re.data || re.loading) return;
   re.loading = true;
   try {
-    const r = await fetch(window.STATIC_KB_URL ? `${window.STATIC_KB_URL}?t=${Date.now()}` : "/api/kb");
+    const r = await fetch(window.STATIC_KB_URL || "/api/kb", { cache: "no-cache" });
     const d = await r.json();
     if (!d.regions) throw new Error(d.error || "KB 자료가 없습니다");
     re.data = d;
     try {
-      const e = await fetch(window.STATIC_DATA_URL ? `${window.STATIC_DATA_URL}?t=${Date.now()}` : "/api/data").then((x) => x.json());
+      const e = await window.getEconData();   // 경제지표 탭이 이미 받은 자료를 같이 쓴다 (같은 큰 파일을 두 번 받지 않게)
       // 미분양 지역 키('대구광역시/수성구')를 KB 지역 키('서울특별시/강남11개구/강남구' 등)에 맞춘다
       for (const sid of ["unsold", "unsold_done", "khai", "ktb10", "conv", "mort_rate", "jeonse_rate",
         "supply_permit", "supply_start", "supply_sale", "supply_size", "hh_loan"]) {
@@ -680,16 +680,16 @@ async function reInit() {
       }
     } catch { /* 미분양을 못 받아도 KB 그래프는 그대로 */ }
     try {
-      const m = await fetch(window.STATIC_MOLIT_URL ? `${window.STATIC_MOLIT_URL}?t=${Date.now()}` : "/api/molit").then((x) => x.json());
+      const m = await fetch(window.STATIC_MOLIT_URL || "/api/molit", { cache: "no-cache" }).then((x) => x.json());
       if (m.provisional_from) reDeals(m);
     } catch { /* 거래량을 못 받아도 나머지는 그대로 */ }
     try {
-      const p = await fetch(window.STATIC_PERMITS_URL ? `${window.STATIC_PERMITS_URL}?t=${Date.now()}` : "/api/permits").then((x) => x.json());
+      const p = await fetch(window.STATIC_PERMITS_URL || "/api/permits", { cache: "no-cache" }).then((x) => x.json());
       if (p.series) supPermits(p);
     } catch { /* 구 단위 인허가를 못 받아도 나머지는 그대로 (시·도 값) */ }
     try {
       // 입주물량 (K-apt 단지 합산): 다 받은 시·군·구만 온다. 지역 경로('부산광역시/해운대구')를 KB 지역 키에 맞춘다
-      const q = await fetch(window.STATIC_IPJU_URL ? `${window.STATIC_IPJU_URL}?t=${Date.now()}` : "/api/ipju").then((x) => x.json());
+      const q = await fetch(window.STATIC_IPJU_URL || "/api/ipju", { cache: "no-cache" }).then((x) => x.json());
       if (q.series && Object.keys(q.series).length) {
         const data = {};
         for (const r of re.data.regions) {
@@ -712,13 +712,13 @@ async function reInit() {
       }
     } catch { /* 입주물량을 못 받아도 나머지는 그대로 */ }
     // 급지 (grade.js): 다 오면 급지 탭을 다시 그린다
-    fetch(window.STATIC_GRADE_URL ? `${window.STATIC_GRADE_URL}?t=${Date.now()}` : "/api/grade")
+    fetch(window.STATIC_GRADE_URL || "/api/grade", { cache: "no-cache" })
       .then((x) => { if (!x.ok) throw new Error(`HTTP ${x.status}`); return x.json(); })
       .then(grdLoad)
       .catch(() => { GRD.failed = true; })
       .finally(() => { if (re.sub === "grade" && re.region) reRender(); });
     // 학군 (school.js): 학교 수천 곳이라 커서, 기다리지 않고 받아 두었다가 다 오면 학군 탭을 다시 그린다
-    fetch(window.STATIC_SCHOOL_URL ? `${window.STATIC_SCHOOL_URL}?t=${Date.now()}` : "/api/school")
+    fetch(window.STATIC_SCHOOL_URL || "/api/school", { cache: "no-cache" })
       .then((x) => {
         if (x.status === 404) { SCH.missing = true; return null; }   // 사이트: school.yml 첫 실행 전이라 school.json이 아직 없음
         if (!x.ok) throw new Error(`HTTP ${x.status}`);

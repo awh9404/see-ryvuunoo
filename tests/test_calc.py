@@ -50,9 +50,10 @@ class CollectTest(unittest.TestCase):
 
     def test_failure_keeps_previous_live_value(self):
         prev = {"version": dataset.CACHE_VERSION, "raw": {"us_fed_upper": [("2026-09-01", 4.0)]}, "sample_ids": []}
-        # 주택금융공사도 막아 둔다: 검사가 실제 서버를 기다리다 멈추지 않게
+        # 주택금융공사·정책브리핑도 막아 둔다: 검사가 실제 서버를 기다리다 멈추지 않게
         with mock.patch("dataset._fetch_one", side_effect=SourceError("HTTP 400: bad key")), \
-                mock.patch("hf.fetch_khai", side_effect=SourceError("접속 안 함")):
+                mock.patch("hf.fetch_khai", side_effect=SourceError("접속 안 함")), \
+                mock.patch("policy.fetch_news", side_effect=SourceError("접속 안 함")):
             c = dataset.collect({"fred_api_key": "x"}, prev, today=date(2026, 11, 28))
         self.assertEqual(c["raw"]["us_fed_upper"], [("2026-09-01", 4.0)])
         self.assertNotIn("us_fed_upper", c["sample_ids"])
@@ -63,9 +64,10 @@ class CollectTest(unittest.TestCase):
         # 버전이 바뀌면 이전 지표 값은 버리지만, KOSIS 자료는 이어 쓴다 (처음부터 다시 받지 않게)
         prev = {"version": dataset.CACHE_VERSION - 1, "raw": {"us_fed_upper": [("2026-09-01", 4.0)]},
                 "sample_ids": [], "kosis": {"unsold": {"서울특별시": [0, [1]]}}}
-        # 주택금융공사도 막아 둔다: 검사가 실제 서버를 기다리다 멈추지 않게
+        # 주택금융공사·정책브리핑도 막아 둔다: 검사가 실제 서버를 기다리다 멈추지 않게
         with mock.patch("dataset._fetch_one", side_effect=SourceError("HTTP 400: bad key")), \
-                mock.patch("hf.fetch_khai", side_effect=SourceError("접속 안 함")):
+                mock.patch("hf.fetch_khai", side_effect=SourceError("접속 안 함")), \
+                mock.patch("policy.fetch_news", side_effect=SourceError("접속 안 함")):
             c = dataset.collect({"fred_api_key": "x"}, prev, today=date(2026, 11, 28))
         self.assertIn("us_fed_upper", c["sample_ids"])   # 옛 버전 값은 쓰지 않음
         self.assertEqual(c["kosis"], prev["kosis"])

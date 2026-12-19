@@ -129,7 +129,7 @@
     if (data || loading) return;
     loading = true;
     try {
-      const r = await fetch(`policy.json?t=${Date.now()}`);
+      const r = await fetch("policy.json", { cache: "no-cache" });
       if (!r.ok) throw new Error(r.status);
       data = await r.json();
       renderNow(); renderRegions(); renderList();
