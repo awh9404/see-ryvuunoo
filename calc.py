@@ -52,6 +52,14 @@ def diff(a: Series, b: Series) -> Series:
     return [(d, round(v - bi[month_key(d)], 4)) for d, v in a if month_key(d) in bi]
 
 
+def monthly_mean(daily: Series) -> Series:
+    """일별 값 → 달마다 있는 값들의 단순 평균 (그 달 1일 날짜로)."""
+    acc: dict[str, list[float]] = {}
+    for d, v in daily:
+        acc.setdefault(month_key(d), []).append(v)
+    return [(f"{m}-01", round(sum(vs) / len(vs), 4)) for m, vs in sorted(acc.items())]
+
+
 def monthly_average_step(daily: Series) -> Series:
     """일별(변경일만 있어도 됨) 계단형 시계열 → 달력일 가중 월평균.
 

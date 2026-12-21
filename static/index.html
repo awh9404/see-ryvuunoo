@@ -164,6 +164,20 @@
     <p class="note">가산금리 = 예금은행 주담대 금리(신규취급액) − 기준금리 월평균. 주담대 금리 통계는 2001.09부터 있습니다.</p>
   </section>
 
+  <section class="panel bankbond" aria-labelledby="bankbond-title">
+    <div class="panel-head">
+      <h2 id="bankbond-title">은행채 &amp; 주담대 금리 및 스프레드</h2>
+    </div>
+    <div class="chart-box tall"><canvas id="chart-bankbond" aria-label="은행채 5년, 고정형 주담대 금리, 기준금리, 코픽스, 금리 스프레드"></canvas></div>
+    <div class="dd-range" id="bb-range">
+      <div class="dd-track"></div><div class="dd-sel" id="bb-sel"></div>
+      <input type="range" id="bb-from" aria-label="보는 기간 시작 달">
+      <input type="range" id="bb-to" aria-label="보는 기간 끝 달">
+    </div>
+    <div class="dd-range-lab"><span id="bb-from-l"></span><span id="bb-to-l"></span></div>
+    <p class="note" id="bankbond-note"></p>
+  </section>
+
   <section class="panel growth" aria-labelledby="growth-title">
     <div class="panel-head">
       <h2 id="growth-title">경제성장률 · 기준금리 · 물가</h2>
@@ -211,6 +225,20 @@
     </div>
     <div class="chart-box xtall"><canvas id="chart-m2" aria-label="M2 MoM과 YoY"></canvas></div>
     <p class="note" id="m2-note"></p>
+  </section>
+
+  <section class="panel domestic" aria-labelledby="domestic-title">
+    <div class="panel-head">
+      <h2 id="domestic-title">내수경기 (민간소비 &amp; 투자 증가율)</h2>
+    </div>
+    <div class="chart-box tall"><canvas id="chart-domestic" aria-label="민간소비, 건설투자, 설비투자, 내수(재고제외) 전년동기대비 증가율"></canvas></div>
+    <div class="dd-range" id="dd-range">
+      <div class="dd-track"></div><div class="dd-sel" id="dd-sel"></div>
+      <input type="range" id="dd-from" aria-label="보는 기간 시작 분기">
+      <input type="range" id="dd-to" aria-label="보는 기간 끝 분기">
+    </div>
+    <div class="dd-range-lab"><span id="dd-from-l"></span><span id="dd-to-l"></span></div>
+    <p class="note" id="domestic-note"></p>
   </section>
 
   <section class="panel survey" aria-labelledby="survey-title">

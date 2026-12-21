@@ -18,7 +18,7 @@ VERSION = 2   # 2: 기록을 처음 시작할 때 한꺼번에 들어간 것에 
 GROUPS: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
     "fx_reserves": ("외환보유액", "M", ("kr_fx_reserves",), ()),
     "mortgage":    ("주담대·전세대출 금리", "M", ("kr_mortgage",), ("mort_rate", "jeonse_rate")),
-    "gdp":         ("실질 GDP 성장률", "Q", ("kr_gdp_yoy",), ()),
+    "gdp":         ("실질 GDP 성장률", "Q", ("kr_gdp_yoy", "kr_dd_domestic"), ()),
     "cpi":         ("소비자물가", "M", ("kr_cpi_yoy",), ()),
     "money":       ("통화량 M1·M2", "M", ("m1_yoy", "m2_yoy_new", "m2_yoy_old"), ()),
     "kb_seoul":    ("KB 서울 아파트 매매지수", "M", ("kr_house_seoul_apt",), ()),

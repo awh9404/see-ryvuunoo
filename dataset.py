@@ -11,6 +11,8 @@ from pathlib import Path
 
 import calc
 import hf
+import kfb
+import kofia
 import kosis
 import policy
 import sample
@@ -174,7 +176,23 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "hf_khai", "name": "주택구입부담지수(주택금융공사)", "message": msg})
-    return {"fetched_at": time.time(), "raw": raw, "sample_ids": sample_ids, "errors": errors,
+    # 금융투자협회 은행채 5년(산금채 AAA, 민평, 매일, 2000.11~): 키 필요 없음. 실패하면 이전 값을 유지
+    bond_data = (prev or {}).get("bank_bond")
+    if keys["ecos"] or keys["fred"]:
+        try:
+            bond_data = _timed("kofia.fetch_bank_bond", kofia.fetch_bank_bond, today)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "kofia_bond", "name": "은행채 5년(금융투자협회)", "message": msg})
+    # 은행연합회 코픽스(신규취급액 기준, 매달, 2010.01~): 키 필요 없음. 실패하면 이전 값을 유지
+    cofix_data = (prev or {}).get("cofix")
+    if keys["ecos"] or keys["fred"]:
+        try:
+            cofix_data = _timed("kfb.fetch_cofix", kfb.fetch_cofix, today)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "kfb_cofix", "name": "코픽스(은행연합회)", "message": msg})
+    return {"fetched_at": time.time(), "raw": raw, "bank_bond": bond_data, "cofix": cofix_data, "sample_ids": sample_ids, "errors": errors,
             "kosis": kosis_data, "hf": hf_data, "conv": conv_data,
             "supply": supply_data, "supply_size": size_data, "population": pop_data, "hh_loan": loan_data, "migration": mig_data,
             "policy_news": news}
@@ -248,11 +266,27 @@ def build(cache: dict, today: date | None = None) -> dict:
                 "us_fed_upper", "us_fed_lower", "us_ust10"):
         put(sid, raw[sid], _meta(sid), [sid])
 
+    # ── 은행채 5년과 주담대 차트: 고정형 주담대(월), 은행채 5년(일), 스프레드 = 고정형 주담대 − 은행채 월평균
+    put("kr_mortgage_fixed", raw["kr_mortgage_fixed"], _meta("kr_mortgage_fixed"), ["kr_mortgage_fixed"])
+    if cache.get("bank_bond"):
+        bond = [tuple(p) for p in cache["bank_bond"]]
+        put("kr_bank_bond5", bond, {"name": "은행채 5년(산금채 AAA, 민평)", "unit": "%", "freq": "D",
+                                     "source": "금융투자협회 채권정보센터 (채권평가사 평균)"}, [])
+        put("kr_fixed_spread", calc.diff(raw["kr_mortgage_fixed"], calc.monthly_mean(bond)),
+            {"name": "금리 스프레드(고정형 주담대 − 은행채 5년)", "unit": "%p", "freq": "M",
+             "source": "한국은행 ECOS·금융투자협회 (계산)"}, ["kr_mortgage_fixed"])
+
+    if cache.get("cofix"):
+        put("kr_cofix", [tuple(p) for p in cache["cofix"]],
+            {"name": "코픽스(신규취급액 기준)", "unit": "%", "freq": "M", "source": "은행연합회 소비자포털"}, [])
+
     base_m = calc.monthly_average_step(raw["kr_base_rate_long"])
     put("kr_base_rate_m", base_m, {**_meta("kr_base_rate"), "name": "기준금리(월평균)", "freq": "M"},
         ["kr_base_rate_long"])
     # ── 경제성장률·기준금리·물가 장기 차트 (2000~)
     put("kr_gdp_yoy", raw["kr_gdp_yoy"], _meta("kr_gdp_yoy"), ["kr_gdp_yoy"])
+    for sid in ("kr_dd_consume", "kr_dd_construct", "kr_dd_equip", "kr_dd_domestic"):   # 내수경기 차트
+        put(sid, raw[sid], _meta(sid), [sid])
     put("kr_cpi_yoy", [p for p in calc.yoy(raw["kr_cpi"]) if p[0] >= "2000-01-01"],
         {"name": "소비자물가 상승률(전년동월비)", "unit": "%", "freq": "M", "source": "한국은행 ECOS (계산)"}, ["kr_cpi"])
     us_daily = sorted([p for p in raw["us_fed_target_old"] if p[0] < "2008-12-16"] + raw["us_fed_upper_long"])

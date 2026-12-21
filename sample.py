@@ -81,6 +81,7 @@ def generate(today: date | None = None) -> dict[str, Series]:
         base_m.setdefault(d[:7], v)
     raw["kr_mortgage"] = [(f"{m}-01", round(base_m.get(m, 2.5) + 1.6 + rng.gauss(0, 0.15), 2))
                           for m in _months("2001-09", last_ym)]
+    raw["kr_mortgage_fixed"] = [(d, round(v + 0.1, 2)) for d, v in raw["kr_mortgage"] if d >= "2013-01-01"]
     raw["us_fed_upper"] = [(d.isoformat(), _step(US_FF, d.isoformat()) + 0.25) for d in days]
     raw["us_fed_lower"] = [(d.isoformat(), _step(US_FF, d.isoformat())) for d in days]
 
@@ -147,6 +148,8 @@ def generate(today: date | None = None) -> dict[str, Series]:
         if key.startswith("unsold_"):
             raw[key] = [(f"{m}-01", round(v)) for m, v in
                         zip(unsold_months, _walk(rng, len(unsold_months), 3000, 300, 0, 20000, 0.03, 3000))]
+        if key.startswith("kr_dd_"):
+            raw[key] = [(d, round(v, 1)) for d, v in zip(quarters, _walk(rng, len(quarters), 2, 2, -15, 15, 0.1, 2))]
         if key.startswith("svy_"):
             base = {"attitude": 0, "risk": 15, "demand": 15}[key.split("_")[1]]
             raw[key] = [(d, round(v)) for d, v in

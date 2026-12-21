@@ -646,6 +646,90 @@ function renderLong() {
     (state.longHouse ? " 서울 아파트 매매지수는 KB국민은행(2026.01=100)." : "");
 }
 
+/* 차트 아래 기간 막대(손잡이 두 개) 공통: keys = 고를 수 있는 날짜들(오름차순), 처음 시작 = startKey 이상 첫 날짜.
+   고른 [시작 번호, 끝 번호]를 돌려주고, 막대 색칠·아래 글자도 맞춘다 */
+function rangeSlider(p, keys, startKey, name, unit) {
+  const fromEl = $(`#${p}-from`), toEl = $(`#${p}-to`);
+  if (fromEl.max !== String(keys.length - 1)) {
+    for (const el of [fromEl, toEl]) { el.min = 0; el.max = keys.length - 1; el.step = 1; }
+    fromEl.value = Math.max(0, keys.findIndex((k) => k >= startKey));
+    toEl.value = keys.length - 1;
+  }
+  const a = Math.min(+fromEl.value, +toEl.value), b = Math.max(+fromEl.value, +toEl.value);
+  $(`#${p}-from-l`).textContent = name(keys[a]);
+  $(`#${p}-to-l`).textContent = `${name(keys[b])} (${b - a + 1}개 ${unit})`;
+  const span = Math.max(1, keys.length - 1);
+  $(`#${p}-sel`).style.left = `${(a / span) * 100}%`;
+  $(`#${p}-sel`).style.width = `${((b - a) / span) * 100}%`;
+  return [a, b];
+}
+
+/* ── 은행채 & 주담대 금리 및 스프레드 (주담대 차트 아래) ───────────── */
+function renderBankBond() {
+  const bond = S("kr_bank_bond5"), fixed = S("kr_mortgage_fixed"), spread = S("kr_fixed_spread"), base = S("kr_base_rate_m");
+  if (!bond || !fixed || !spread || !base) { $(".panel.bankbond").hidden = true; return; }
+  // 기간 막대는 달 단위. 처음에는 2015년 1월부터 (고정형 주담대 통계가 2013년부터라 그 무렵부터 선이 다 보인다)
+  const first = bond.points[0][0].slice(0, 7);
+  const months = [...new Set([bond, fixed, base].flatMap((s) => s.points.map((p) => p[0].slice(0, 7))))]
+    .filter((m) => m >= first).sort();
+  const mName = (m) => `${m.slice(0, 4)}년 ${+m.slice(5, 7)}월`;
+  const [a, b] = rangeSlider("bb", months, "2015-01", mName, "달");
+  const lo = `${months[a]}-01`, hi = `${months[b]}-31`;
+  const cut = (s) => s.points.filter((p) => p[0] >= lo && p[0] <= hi);
+  const monthNote = (x) => ` (${fmtDate(x, "M")})`;
+  const end = (name, p) => (p.length ? `${name} ${p.at(-1)[1].toFixed(2)}` : name);
+  const bp = cut(bond), fp = cut(fixed), sp = cut(spread), kp = cut(base);
+  const cofix = S("kr_cofix"), cp = cofix ? cut(cofix) : [];
+  const green = css("--kr");
+  const sets = [
+    line("은행채 5년", bp, css("--down"), { unit: "%", borderWidth: 1.8, cubicInterpolationMode: "default", endText: end("은행채", bp) }),
+    line("주담대(고정형)", fp, css("--accent3"), { unit: "%", borderWidth: 2.2, stepped: true, labelNote: monthNote, endText: end("주담대", fp) }),
+    line("금리 스프레드", sp, green, { unit: "%p", borderWidth: 0, stepped: true, labelNote: monthNote,
+      fill: { target: "origin", above: alpha(green, 0.32), below: alpha(css("--up"), 0.32) }, endText: end("스프레드", sp) }),
+    line("기준금리", kp, css("--muted"), { unit: "%", borderWidth: 1.8, stepped: true, labelNote: monthNote, endText: end("기준금리", kp) }),
+  ];
+  if (cofix) sets.push(line("코픽스", cp, css("--pop"), { unit: "%", borderWidth: 2, stepped: true, labelNote: monthNote, endText: end("코픽스", cp) }));
+  const opts = baseOptions({ freq: "D", yUnit: "%" });
+  const ink = css("--ink"), rule = css("--rule");
+  opts.scales.y.grid.color = (ctx) => (ctx.tick.value === 0 ? ink : rule);
+  opts.layout = { padding: { right: 104 } };   // 오른쪽: 선 끝 이름표
+  draw("chart-bankbond", { data: { datasets: sets }, options: opts, plugins: [endLabels] });
+  $("#bankbond-note").textContent =
+    `은행채 5년은 금융투자협회 채권정보센터의 금융채(은행채) 무보증 AAA(산금채) 5년, 채권평가회사 평균(민평) 매일 값(${fmtDate(bond.points.at(-1)[0], "D")}까지). ` +
+    "주담대(고정형)는 예금은행 고정형 주택담보대출 금리(신규취급액, 2013.01~), 기준금리는 달마다 평균한 값으로 한국은행 ECOS. " +
+    "코픽스는 은행연합회가 매달 15일쯤 공시하는 신규취급액 기준 값(2010.01~, 대상월에 표시). " +
+    "금리 스프레드 = 고정형 주담대 금리 − 그 달 은행채 5년 평균. 은행채 5년은 고정형 주담대, 코픽스는 변동형 주담대 금리를 정하는 기준입니다. " +
+    "2023.01.09부터 평가회사 4곳 평균, 그 전은 금융투자협회의 예전 평균입니다.";
+}
+
+/* ── 내수경기: 민간소비·건설투자·설비투자·내수(재고제외), 실질 전년동기비 ── */
+function renderDomestic() {
+  const items = [["kr_dd_consume", "민간소비", css("--down")], ["kr_dd_construct", "건설투자", css("--kr")],
+                 ["kr_dd_equip", "설비투자", css("--up")], ["kr_dd_domestic", "내수(재고제외)", css("--us")]];
+  if (items.some(([k]) => !S(k))) return;
+  const quarter = (x) => { const m = +x.slice(5, 7); return ` (${x.slice(0, 4)}년 ${Math.floor((m - 1) / 3) + 1}분기)`; };
+  // 아래 기간 막대: 받은 분기 전부(2000~) 중 고른 구간만 그린다. 처음에는 전체
+  const all = [...new Set(items.flatMap(([k]) => S(k).points.map((p) => p[0])))].sort();
+  const qName = (d) => `${d.slice(0, 4)}년 ${Math.floor((+d.slice(5, 7) - 1) / 3) + 1}분기`;
+  const [a, b] = rangeSlider("dd", all, all[0], qName, "분기");
+  const lo = all[a], hi = all[b], n = b - a + 1;
+  const sets = items.map(([k, label, color]) => {
+    const p = S(k).points.filter((q) => q[0] >= lo && q[0] <= hi);
+    return line(label, p, color, { unit: "%", borderWidth: 2, pointRadius: n <= 40 ? 2 : 0, labelNote: quarter,
+      endText: p.length ? `${label} ${p.at(-1)[1].toFixed(1)}` : label });
+  });
+  const opts = baseOptions({ freq: "Q", yUnit: "%" });
+  const ink = css("--ink"), rule = css("--rule");
+  opts.scales.y.grid.color = (ctx) => (ctx.tick.value === 0 ? ink : rule);
+  opts.layout = { padding: { right: 118 } };   // 오른쪽: 선 끝 이름표
+  draw("chart-domestic", { data: { datasets: sets }, options: opts, plugins: [endLabels] });
+  const last = S("kr_dd_domestic").points.at(-1)[0];
+  $("#domestic-note").textContent =
+    `실질 GDP 지출항목(원계열)의 전년 같은 분기 대비 증가율, ${fmtDate(last, "Q")}까지. 출처 한국은행 ECOS(국민계정). ` +
+    "건설투자는 건물·주택·토목, 설비투자는 기계·장비·운송장비, 내수(재고제외)는 민간·정부 소비와 건설·설비·지식재산 투자를 합친 것입니다. " +
+    "최근 분기는 속보치 → 잠정치로 고쳐질 수 있습니다.";
+}
+
 /* ── 대출행태서베이 ───────────────────────────────── */
 function renderSurvey() {
   const g = state.group;
@@ -718,7 +802,7 @@ function renderStatus() {
 }
 function renderAll() {
   renderStatus(); renderHero(); renderTiles(); renderBond(); renderFx();
-  renderGrowth(); renderLong(); renderMoney(); renderSurvey(); renderMortgage(); renderUsCpi(); renderUsPce(); renderUsOil(); renderUsJob();
+  renderGrowth(); renderLong(); renderMoney(); renderDomestic(); renderSurvey(); renderMortgage(); renderBankBond(); renderUsCpi(); renderUsPce(); renderUsOil(); renderUsJob();
 }
 
 // 받는 중이거나 받아 둔 경제지표 자료. 부동산 탭도 이것을 같이 써서 같은 큰 파일을 두 번 받지 않는다.
@@ -801,6 +885,15 @@ document.addEventListener("DOMContentLoaded", () => {
   seg("#long-basis", "longBasis", "b", renderLong);
   $("#long-house").addEventListener("change", (e) => { state.longHouse = e.target.checked; if (state.data) renderLong(); });
   seg("#svy-group", "group", "g", renderSurvey);
+  // 내수경기 기간 막대: 끄는 동안 그림을 바로 바꾼다 (한 화면에 한 번만)
+  let ddFrame = 0;
+  for (const [id, fn] of [["#dd-from", renderDomestic], ["#dd-to", renderDomestic],
+                          ["#bb-from", renderBankBond], ["#bb-to", renderBankBond]]) {
+    $(id).addEventListener("input", () => {
+      cancelAnimationFrame(ddFrame);
+      ddFrame = requestAnimationFrame(fn);
+    });
+  }
   seg("#mort-range", "mortYears", "y", renderMortgage, Number);
   if (window.STATIC_DATA_URL) $("#refresh").hidden = true;  // 정적 사이트는 매일 자동으로 새로 만들어짐
   $("#refresh").addEventListener("click", () => load(true));

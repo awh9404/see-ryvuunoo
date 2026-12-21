@@ -45,6 +45,9 @@ RAW = {
 
     "kr_mortgage": ecos("121Y006", "M", "BECBLA0302", start=MORTGAGE_START,
                         name="주택담보대출 금리(신규)", unit="%"),
+    # 고정형 주담대 금리(예금은행 신규취급액, 2013.01~): 은행채 5년과 주담대 차트
+    "kr_mortgage_fixed": ecos("121Y006", "M", "BECBLA030201", start=date(2013, 1, 1),
+                              name="주담대 금리(고정형, 신규)", unit="%"),
     # 전세자금대출 금리(예금은행 신규취급액, 2015.01~): 부동산 탭 전월세전환율 차트
     "kr_jeonse_loan": ecos("121Y006", "M", "BECBLA03041", start=date(2015, 1, 1),
                            name="전세자금대출 금리(신규)", unit="%"),
@@ -55,6 +58,11 @@ RAW = {
     # ── 경제성장률·물가 (2000~): 실질 GDP 성장률(원계열, 전년동기비, 분기), 소비자물가지수(전년동월비 계산용으로 1999부터)
     "kr_gdp_yoy": ecos("200Y102", "Q", "10211", start=GROWTH_START, name="실질 GDP 성장률(전년동기비)", unit="%"),
     "kr_cpi": ecos("901Y009", "M", "0", start=date(1999, 1, 1), name="소비자물가지수", unit="지수"),
+    # ── 내수경기: GDP 지출항목별 실질 증가율 (원계열, 전년동기비, 분기, 2000~). 같은 표(200Y102)에 '내수(재고제외)'도 그대로 있음
+    "kr_dd_consume": ecos("200Y102", "Q", "10222", start=GROWTH_START, name="민간소비 증가율(전년동기비)", unit="%"),
+    "kr_dd_construct": ecos("200Y102", "Q", "10224", start=GROWTH_START, name="건설투자 증가율(전년동기비)", unit="%"),
+    "kr_dd_equip": ecos("200Y102", "Q", "10223", start=GROWTH_START, name="설비투자 증가율(전년동기비)", unit="%"),
+    "kr_dd_domestic": ecos("200Y102", "Q", "10227", start=GROWTH_START, name="내수(재고제외) 증가율(전년동기비)", unit="%"),
 
     # ── 통화량 (평잔, 단위 십억원, 2003.10~)
     # 2026.1 개편: 신 M2는 수익증권 제외. 구 M2(수익증권 포함)는 같은 표의 [참고] 항목으로 병행 공표.
