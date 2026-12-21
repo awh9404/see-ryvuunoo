@@ -667,10 +667,12 @@ function rangeSlider(p, keys, startKey, name, unit) {
 /* ── 은행채 & 주담대 금리 및 스프레드 (주담대 차트 아래) ───────────── */
 function renderBankBond() {
   const bond = S("kr_bank_bond5"), fixed = S("kr_mortgage_fixed"), spread = S("kr_fixed_spread"), base = S("kr_base_rate_m");
-  if (!bond || !fixed || !spread || !base) { $(".panel.bankbond").hidden = true; return; }
+  if (!fixed || !base) { $(".panel.bankbond").hidden = true; return; }
+  // 은행채를 못 받았으면(스프레드도 없음) 나머지 선만 그린다
   // 기간 막대는 달 단위. 처음에는 2015년 1월부터 (고정형 주담대 통계가 2013년부터라 그 무렵부터 선이 다 보인다)
-  const first = bond.points[0][0].slice(0, 7);
-  const months = [...new Set([bond, fixed, base].flatMap((s) => s.points.map((p) => p[0].slice(0, 7))))]
+  const cofix = S("kr_cofix");
+  const first = (bond || cofix || fixed).points[0][0].slice(0, 7);
+  const months = [...new Set([bond, fixed, base, cofix].filter(Boolean).flatMap((s) => s.points.map((p) => p[0].slice(0, 7))))]
     .filter((m) => m >= first).sort();
   const mName = (m) => `${m.slice(0, 4)}년 ${+m.slice(5, 7)}월`;
   const [a, b] = rangeSlider("bb", months, "2015-01", mName, "달");
@@ -678,16 +680,15 @@ function renderBankBond() {
   const cut = (s) => s.points.filter((p) => p[0] >= lo && p[0] <= hi);
   const monthNote = (x) => ` (${fmtDate(x, "M")})`;
   const end = (name, p) => (p.length ? `${name} ${p.at(-1)[1].toFixed(2)}` : name);
-  const bp = cut(bond), fp = cut(fixed), sp = cut(spread), kp = cut(base);
-  const cofix = S("kr_cofix"), cp = cofix ? cut(cofix) : [];
+  const bp = bond ? cut(bond) : [], fp = cut(fixed), sp = spread ? cut(spread) : [], kp = cut(base);
+  const cp = cofix ? cut(cofix) : [];
   const green = css("--kr");
-  const sets = [
-    line("은행채 5년", bp, css("--down"), { unit: "%", borderWidth: 1.8, cubicInterpolationMode: "default", endText: end("은행채", bp) }),
-    line("주담대(고정형)", fp, css("--accent3"), { unit: "%", borderWidth: 2.2, stepped: true, labelNote: monthNote, endText: end("주담대", fp) }),
-    line("금리 스프레드", sp, green, { unit: "%p", borderWidth: 0, stepped: true, labelNote: monthNote,
-      fill: { target: "origin", above: alpha(green, 0.32), below: alpha(css("--up"), 0.32) }, endText: end("스프레드", sp) }),
-    line("기준금리", kp, css("--muted"), { unit: "%", borderWidth: 1.8, stepped: true, labelNote: monthNote, endText: end("기준금리", kp) }),
-  ];
+  const sets = [];
+  if (bond) sets.push(line("은행채 5년", bp, css("--down"), { unit: "%", borderWidth: 1.8, cubicInterpolationMode: "default", endText: end("은행채", bp) }));
+  sets.push(line("주담대(고정형)", fp, css("--accent3"), { unit: "%", borderWidth: 2.2, stepped: true, labelNote: monthNote, endText: end("주담대", fp) }));
+  if (spread) sets.push(line("금리 스프레드", sp, green, { unit: "%p", borderWidth: 0, stepped: true, labelNote: monthNote,
+      fill: { target: "origin", above: alpha(green, 0.32), below: alpha(css("--up"), 0.32) }, endText: end("스프레드", sp) }));
+  sets.push(line("기준금리", kp, css("--muted"), { unit: "%", borderWidth: 1.8, stepped: true, labelNote: monthNote, endText: end("기준금리", kp) }));
   if (cofix) sets.push(line("코픽스", cp, css("--pop"), { unit: "%", borderWidth: 2, stepped: true, labelNote: monthNote, endText: end("코픽스", cp) }));
   const opts = baseOptions({ freq: "D", yUnit: "%" });
   const ink = css("--ink"), rule = css("--rule");
@@ -695,7 +696,8 @@ function renderBankBond() {
   opts.layout = { padding: { right: 104 } };   // 오른쪽: 선 끝 이름표
   draw("chart-bankbond", { data: { datasets: sets }, options: opts, plugins: [endLabels] });
   $("#bankbond-note").textContent =
-    `은행채 5년은 금융투자협회 채권정보센터의 금융채(은행채) 무보증 AAA(산금채) 5년, 채권평가회사 평균(민평) 매일 값(${fmtDate(bond.points.at(-1)[0], "D")}까지). ` +
+    (bond ? `은행채 5년은 금융투자협회 채권정보센터의 금융채(은행채) 무보증 AAA(산금채) 5년, 채권평가회사 평균(민평) 매일 값(${fmtDate(bond.points.at(-1)[0], "D")}까지). `
+          : "은행채 5년(금융투자협회)은 이번에 받지 못해 빠졌습니다. ") +
     "주담대(고정형)는 예금은행 고정형 주택담보대출 금리(신규취급액, 2013.01~), 기준금리는 달마다 평균한 값으로 한국은행 ECOS. " +
     "코픽스는 은행연합회가 매달 15일쯤 공시하는 신규취급액 기준 값(2010.01~, 대상월에 표시). " +
     "금리 스프레드 = 고정형 주담대 금리 − 그 달 은행채 5년 평균. 은행채 5년은 고정형 주담대, 코픽스는 변동형 주담대 금리를 정하는 기준입니다. " +

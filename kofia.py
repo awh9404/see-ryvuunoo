@@ -15,7 +15,10 @@ import time
 import urllib.request
 from datetime import date
 
-from sources import NET_TRIES, SourceError, net_reason
+from sources import SourceError, net_reason
+
+# 깃허브(미국) 서버에서는 채권정보센터가 막혀 있어(응답 없음) 오래 기다리지 않는다
+TRIES, TIMEOUT = 2, 25
 
 URL = "https://www.kofiabond.or.kr/proframeWeb/XMLSERVICES/"
 BOND = "5010110"        # 금융채 I(은행채) / 무보증 / AAA(산금채)
@@ -39,14 +42,14 @@ def _body(org: str, d1: str, d2: str, comps: list[str]) -> bytes:
 def _post(body: bytes) -> str:
     req = urllib.request.Request(URL, data=body, headers={
         "Content-Type": "application/xml; charset=UTF-8", "User-Agent": "Mozilla/5.0"})
-    for i in range(NET_TRIES):
+    for i in range(TRIES):
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
                 return r.read().decode("utf-8")
         except Exception as e:  # noqa: BLE001 — 접속 실패는 잠깐 쉬었다가 다시
-            if i == NET_TRIES - 1:
-                raise SourceError(f"채권정보센터 접속 실패({NET_TRIES}번 시도): {net_reason(e)}") from None
-            time.sleep(5 * (i + 1))
+            if i == TRIES - 1:
+                raise SourceError(f"채권정보센터 접속 실패({TRIES}번 시도): {net_reason(e)}") from None
+            time.sleep(3)
 
 
 def parse(xml: str) -> dict[str, float]:
