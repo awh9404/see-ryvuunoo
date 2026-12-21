@@ -66,6 +66,17 @@ class UpdateTest(unittest.TestCase):
         r3 = recent.update(r1, {"cpi": "2026-10"}, "2026-12-15 07:00")["items"]["cpi"]
         self.assertEqual((r3["period"], r3["seen_at"]), ("2026-11", "2026-12-14 07:00"))
 
+    def test_old_records_mark_bulk_start_as_first(self):
+        # 기록을 처음 시작할 때 한꺼번에 들어간 것만 'first' (기록 표에서 빠짐), 그 뒤 자동으로 들어온 것은 그대로
+        bulk = {k: {"period": "2026-11", "seen_at": "2026-12-14 19:36"} for k in ("cpi", "gdp", "conv", "khai", "unsold")}
+        old = {"version": 1, "items": {**bulk, "money": {"period": "2026-10", "seen_at": "2026-12-15 17:58"}}}
+        r = recent.update(old, {"cpi": "2026-11", "money": "2026-10"}, "2026-12-21 07:00")
+        self.assertEqual(r["version"], recent.VERSION)
+        self.assertTrue(all(r["items"][k].get("first") for k in bulk))
+        self.assertNotIn("first", r["items"]["money"])
+        r2 = recent.update(r, {"cpi": "2026-12"}, "2027-01-02 07:00")   # 새 자료가 오면 표에 나옴
+        self.assertNotIn("first", r2["items"]["cpi"])
+
     def test_unknown_version_starts_over(self):
         r = recent.update({"version": 0, "items": {"cpi": {"period": "2099-01"}}}, {"cpi": "2026-11"}, "t")
         self.assertEqual(r["items"]["cpi"]["period"], "2026-11")

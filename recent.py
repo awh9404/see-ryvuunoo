@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "recent.json"
-VERSION = 1
+VERSION = 2   # 2: 기록을 처음 시작할 때 한꺼번에 들어간 것에 'first' 표시 (기록 표·날짜 줄에서 뺌, 사용자 요청 2026-12-21)
 
 # 묶음 키 → (표에 나올 이름, 주기, 경제지표 series 키들, 부동산 realestate 키들)
 GROUPS: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
@@ -91,8 +91,12 @@ def latest_periods(data: dict | None, kb: dict | None = None) -> dict[str, str]:
 
 def update(prev: dict | None, periods: dict[str, str], now: str) -> dict:
     """이전 기록 + 이번 기준월 → 새 기록. 기준월이 앞으로 갔을 때만 받은 시각을 now로 바꾼다."""
-    old = (prev or {}).get("items") if (prev or {}).get("version") == VERSION else None
-    old = old or {}
+    ver = (prev or {}).get("version")
+    old = dict((prev or {}).get("items") or {}) if ver in (1, VERSION) else {}
+    if ver == 1:   # 예전 기록: 처음 시작할 때 같은 시각에 한꺼번에 들어간 것(5개 이상)은 발표된 게 아니라서 'first'
+        first_at = min((o.get("seen_at", "") for o in old.values()), default="")
+        if sum(o.get("seen_at") == first_at for o in old.values()) >= 5:
+            old = {k: ({**o, "first": True} if o.get("seen_at") == first_at else o) for k, o in old.items()}
     items = {}
     for key, (name, freq, _, _) in GROUPS.items():
         o = old.get(key)

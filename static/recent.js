@@ -60,12 +60,10 @@
   function events(today) {
     const from = new Date(+today - SPAN * DAY), to = new Date(+today + SPAN * DAY);
     const byKey = Object.fromEntries(items.map((it) => [it.key, it]));
-    // 기록을 처음 시작한 때 한꺼번에 찍힌 것은 발표일이 아니라서 뺀다
-    const firstAt = items.length ? items.map((it) => it.seen_at).sort()[0] : "";
-    const bulk = items.filter((it) => it.seen_at === firstAt).length >= 5;
+    // 기록을 처음 시작한 때 들어간 것(first)은 발표일이 아니라서 뺀다
     const past = new Map();
     for (const it of items) {
-      if (it.first || (bulk && it.seen_at === firstAt)) continue;
+      if (it.first) continue;
       const d = day0(toDate(it.seen_at));
       if (d < from || d > today) continue;
       const g = past.get(+d) || { t: "past", s: d, e: d, names: [], keys: [] };
@@ -163,7 +161,7 @@
   function renderTable() {
     const { key, desc } = sortState;
     const val = (it) => (key === "period" ? it.period : key === "name" ? it.name : it.seen_at);
-    const rows = [...items].sort((a, b) => {
+    const rows = items.filter((it) => !it.first).sort((a, b) => {   // 자동으로 새로 들어온 것만
       const c = val(a).localeCompare(val(b), "ko");
       return (desc ? -c : c) || b.seen_at.localeCompare(a.seen_at);
     });
@@ -205,7 +203,7 @@
     } catch {
       items = [];
     }
-    document.getElementById("recent-toggle").hidden = !items.length;
+    document.getElementById("recent-toggle").hidden = !items.some((it) => !it.first);
     renderLine();
     renderTable();
   }
