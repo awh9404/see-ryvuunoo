@@ -176,11 +176,11 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "hf_khai", "name": "주택구입부담지수(주택금융공사)", "message": msg})
-    # 금융투자협회 은행채 5년(산금채 AAA, 민평, 매일, 2000.11~): 키 필요 없음. 실패하면 이전 값을 유지
+    # 금융투자협회 은행채 5년(산금채 AAA, 민평, 매일, 2000.11~): 키 필요 없음. 깃허브에서는 내 PC가 올린 파일을 읽음. 실패하면 이전 값을 유지
     bond_data = (prev or {}).get("bank_bond")
     if keys["ecos"] or keys["fred"]:
         try:
-            bond_data = _timed("kofia.fetch_bank_bond", kofia.fetch_bank_bond, today)
+            bond_data = _timed("kofia.fetch", kofia.fetch, today)
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kofia_bond", "name": "은행채 5년(금융투자협회)", "message": msg})

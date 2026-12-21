@@ -1,5 +1,7 @@
 """금융투자협회 은행채 5년 금리: 응답 읽기, 예전·새 평균 잇기, 스프레드 (인터넷 없이)."""
+import os
 import unittest
+from unittest import mock
 from datetime import date
 
 import calc
@@ -49,6 +51,21 @@ class KofiaTest(unittest.TestCase):
         spread = dict(s["kr_fixed_spread"]["points"])
         self.assertEqual(set(spread), {"2026-09-01", "2026-10-01"} & set(fixed))
         self.assertAlmostEqual(spread["2026-09-01"], fixed["2026-09-01"] - 4.1, places=4)
+
+    def test_fetch_on_github_reads_only_my_pc_file(self):
+        pts = [("2026-12-21", 3.878)]
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), \
+                mock.patch.object(kofia, "fetch_bank_bond", side_effect=AssertionError("직접 접속하면 안 됨")), \
+                mock.patch.object(kofia, "fetch_mirror", return_value=pts):
+            self.assertEqual(kofia.fetch(date(2026, 12, 22)), pts)
+
+    def test_fetch_on_my_pc_falls_back_to_file(self):
+        pts = [("2026-12-21", 3.878)]
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(kofia, "fetch_bank_bond", side_effect=kofia.SourceError("막힘")), \
+                mock.patch.object(kofia, "fetch_mirror", return_value=pts):
+            self.assertEqual(kofia.fetch(date(2026, 12, 22)), pts)
 
     def test_build_without_bond_has_no_bond_series(self):
         c = dataset.collect({}, None, today=date(2026, 12, 21))
