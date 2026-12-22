@@ -25,6 +25,7 @@ import portal
 import recent
 import school
 import stock
+import unsold
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "site"
@@ -77,7 +78,7 @@ def main() -> int:
     shutil.copytree(ROOT / "static", OUT)
     index = (OUT / "index.html").read_text(encoding="utf-8")
     index = index.replace('<script src="app.js" defer></script>',
-                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json"; window.STATIC_SCHOOL_URL = "school.json"; window.STATIC_GRADE_URL = "grade.json"; window.STATIC_IPJU_URL = "ipju.json"; window.STATIC_RECENT_URL = "recent.json";</script>\n'
+                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json"; window.STATIC_SCHOOL_URL = "school.json"; window.STATIC_GRADE_URL = "grade.json"; window.STATIC_IPJU_URL = "ipju.json"; window.STATIC_RECENT_URL = "recent.json"; window.STATIC_UNSOLD_URL = "unsold.json";</script>\n'
                           '<script src="app.js" defer></script>', 1)
     (OUT / "index.html").write_text(index, encoding="utf-8")
     (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
@@ -122,6 +123,7 @@ def main() -> int:
     else:
         print("세움터 인허가 자료가 아직 없습니다 (permits.yml이 받는 중)")
 
+    sst = ust = None   # 아래에서 실패해도 최근 통계 기록은 남기게
     # 학군(학교·학년별·학원): 받기는 school.yml(매주)이 맡고, 여기서는 화면용으로만 바꾼다.
     # 학군 쪽이 실패해도(예: 손으로 고친 snu_med.csv) 다른 탭 배포는 막지 않는다 (school.json만 빠짐).
     try:
@@ -171,6 +173,23 @@ def main() -> int:
             print("입주물량 자료가 아직 없습니다 (kapt.yml이 받는 중)")
     except Exception as e:  # noqa: BLE001
         print(f"[입주물량 실패] {type(e).__name__}. 다른 화면은 그대로 배포합니다.")
+    # 미분양 단지(시·도청 공개 파일): 여기서 바로 받는다. 못 받은 시·도는 지난번 사이트의 unsold.json 값을 그대로 쓴다.
+    try:
+        prev_un = None
+        un_url = os.environ.get("PREV_UNSOLD_URL")
+        if un_url:
+            try:
+                with urllib.request.urlopen(un_url, timeout=60) as r:
+                    prev_un = json.loads(r.read().decode("utf-8"))
+            except Exception as e:  # noqa: BLE001
+                print(f"이전 unsold.json 없음({e})")
+        else:
+            prev_un = unsold.load_cache()
+        ust = unsold.fetch(prev_un, kst)
+        (OUT / "unsold.json").write_text(json.dumps(ust, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(f"미분양 단지: {len(ust['sido'])}곳" + (f", 못 받음 {list(ust['errors'])}" if ust["errors"] else ""))
+    except Exception as e:  # noqa: BLE001
+        print(f"[미분양 단지 실패] {type(e).__name__}. 다른 탭은 그대로 배포합니다.")
     # 급지(동별 급지표 + 아파트 구성): 받기는 grade.yml·kapt.yml(매일)이 맡고, 여기서는 화면용으로만 바꾼다. 실패해도 다른 탭은 그대로.
     try:
         on_github = os.environ.get("GITHUB_ACTIONS")
@@ -196,7 +215,10 @@ def main() -> int:
                 print(f"이전 recent.json 없음({e})")
         else:
             prev_recent = recent.load_cache()
-        rec = recent.update(prev_recent, recent.latest_periods(out, kb_out), recent.now_str())
+        if recent.missing(out):
+            print(f"※ 기록에 안 적힌 자료: {recent.missing(out)} (recent.py GROUPS와 지표일정 표에 넣을 것)")
+        extra = recent.others(school.output(sst).get("meta") if sst else None, ust)
+        rec = recent.update(prev_recent, {**recent.latest_periods(out, kb_out), **extra}, recent.now_str())
         (OUT / "recent.json").write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
         print(f"최근 통계: {len(rec['items'])}개")
     except Exception as e:  # noqa: BLE001

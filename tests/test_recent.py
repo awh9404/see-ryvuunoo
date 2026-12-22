@@ -1,4 +1,6 @@
+import re
 import unittest
+from pathlib import Path
 
 import recent
 
@@ -40,6 +42,35 @@ class PeriodsTest(unittest.TestCase):
 
     def test_kb_error_ignored(self):
         self.assertNotIn("kb_month", recent.latest_periods(data(), {"error": "x"}))
+
+
+class NothingLeftOutTest(unittest.TestCase):
+    """사용자 요청(2026-12-22): 사이트가 받는 자료는 모두 공표주기를 표에 적고 기록에 넣는다. 빠뜨리면 여기서 걸린다."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def test_every_data_is_listed(self):
+        src = (self.ROOT / "dataset.py").read_text(encoding="utf-8")
+        keys = set(re.findall(r'realestate\["(\w+)"\]', src)) | set(re.findall(r'\bput\("(\w+)"', src))
+        self.assertGreater(len(keys), 20)
+        self.assertEqual(recent.missing({"series": dict.fromkeys(keys)}), [])
+
+    def test_every_group_is_in_schedule_table(self):
+        page = (self.ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        rows = set(re.findall(r'<tr data-k="(\w+)"', page))
+        self.assertEqual(set(recent.GROUPS) - rows, set())
+
+    def test_missing_is_found(self):
+        self.assertEqual(recent.missing({"series": {"kr_cpi_yoy": 1, "new_one": 1}, "realestate": {"khai": 1}}), ["new_one"])
+
+    def test_household_loan_first_record(self):
+        r = recent.update({"version": 2, "items": {}}, {"hh_loan": "2026-10", "cofix": "2026-11"}, "2026-12-23 07:30")["items"]
+        self.assertNotIn("first", r["hh_loan"])
+        self.assertIn("12.17", r["hh_loan"]["about"])
+        self.assertTrue(r["cofix"]["first"])
+        r = recent.update({"version": 2, "items": r}, {"hh_loan": "2026-11"}, "2027-01-20 07:30")["items"]
+        self.assertEqual(r["hh_loan"]["seen_at"], "2027-01-20 07:30")
+        self.assertNotIn("about", r["hh_loan"])
 
 
 class UpdateTest(unittest.TestCase):

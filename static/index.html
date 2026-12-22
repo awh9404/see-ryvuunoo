@@ -16,6 +16,8 @@
 <script src="grade.js" defer></script>
 <script src="school.js" defer></script>
 <script src="migration.js" defer></script>
+<script src="unsold.js" defer></script>
+<script src="unsoldmap.js" defer></script>
 <script src="life.js" defer></script>
 <script src="recent.js" defer></script>
 <script src="policy.js" defer></script>
@@ -55,7 +57,7 @@
       </tr></thead>
       <tbody></tbody>
     </table></div>
-    <p class="recent-note">사이트가 자료를 받는 때(매일 07시·18시)에 새 기준월이 처음 보인 시각입니다. 매일 바뀌는 환율·금리와 거래량·인허가처럼 계속 쌓이는 자료는 뺐습니다.</p>
+    <p class="recent-note">사이트가 자료를 받는 때(매일 07시·18시)에 새 기준월이 처음 보인 시각입니다. 매일·매주 바뀌는 환율·금리와 거래량·인허가처럼 계속 쌓이는 자료는 뺐습니다.</p>
   </div>
   <div class="sched-full" id="sched-full" hidden>
   <section class="panel" aria-labelledby="sched-kr-title">
@@ -66,10 +68,14 @@
         <tr><td>한국은행 기준금리</td><td>한국은행 금융통화위원회</td><td>연 8회</td><td>1·2·4·5·7·8·10·11월 회의 날 오전</td><td>결정 당일</td></tr>
         <tr><td>원/달러 환율</td><td>한국은행 (서울 외환시장)</td><td>매일</td><td>영업일마다</td><td>당일</td></tr>
         <tr><td>국고채 10년</td><td>한국은행 (채권시장)</td><td>매일</td><td>영업일마다</td><td>당일</td></tr>
+        <tr><td>은행채 5년 (산금채 AAA)</td><td>금융투자협회 채권정보센터</td><td>매일</td><td>영업일마다 저녁</td><td>당일 (내 컴퓨터가 켜져 있을 때 받음)</td></tr>
         <tr data-k="fx_reserves"><td>외환보유액</td><td>한국은행</td><td>매월</td><td>매월 초 (3~5일쯤)</td><td>전월 말 기준</td></tr>
         <tr data-k="mortgage"><td>주담대 금리 · 전세자금대출 금리 (가산금리 계산)</td><td>한국은행 「금융기관 가중평균금리」</td><td>매월</td><td>매월 말 (25~30일쯤) 12:00</td><td>전월 자료</td></tr>
+        <tr data-k="cofix"><td>코픽스 (신규취급액 기준)</td><td>은행연합회</td><td>매월</td><td>매월 15일 오후 3시 (휴일이면 다음 영업일)</td><td>전월 자료</td></tr>
         <tr data-k="money"><td>M1 · M2 통화량</td><td>한국은행 「통화 및 유동성」</td><td>매월</td><td>매월 중순 (13~16일쯤) 12:00</td><td>두 달 전 자료</td></tr>
         <tr data-k="survey"><td>대출행태서베이</td><td>한국은행</td><td>분기</td><td>1·4·7·10월 셋째~넷째 주</td><td>직전 분기 + 다음 분기 전망</td></tr>
+        <tr data-k="gdp"><td>실질 GDP 성장률 · 내수경기 (민간소비 · 건설투자 · 설비투자)</td><td>한국은행 「국민소득」</td><td>분기</td><td>속보 1·4·7·10월 중하순, 잠정 3·6·9·12월 초</td><td>직전 분기</td></tr>
+        <tr data-k="cpi"><td>소비자물가</td><td>국가데이터처 「소비자물가동향」</td><td>매월</td><td>매월 초 (2~6일쯤) 오전 8시</td><td>전월 자료</td></tr>
         <tr data-k="kb_seoul"><td>KB 서울 아파트 매매가격지수 (장기 차트)</td><td>KB국민은행</td><td>매월</td><td>매월 말~다음 달 초</td><td>그 달 자료 (매월 중순 조사)</td></tr>
       </tbody>
     </table></div>
@@ -100,17 +106,24 @@
         <tr data-k="kb_month"><td>KB 월간 주택 통계 (매매 · 전세 지수, 전세가율, 매수우위, 거래활발, 전세수급, 매매 · 전세 전망, 월세)</td><td>KB국민은행</td><td>매월</td><td>매월 말~다음 달 초</td><td>그 달 자료 (매월 중순 조사)</td></tr>
         <tr><td>아파트 실거래 (매매 · 전세 · 월세 거래량)</td><td>국토교통부</td><td>매일</td><td>신고되는 대로</td><td>계약 후 30일 안에 신고 → 최근 1~2달은 계속 늘어남</td></tr>
         <tr data-k="unsold"><td>미분양 · 준공 후 미분양</td><td>국토교통부 「주택 통계」</td><td>매월</td><td>매월 말</td><td>전월 말 기준</td></tr>
+        <tr data-k="unsold_list"><td>미분양 단지 목록</td><td>각 시·도청</td><td>매월</td><td>시·도마다 다름 (보통 매월 말~다음 달 중순)</td><td>전월 말 기준 (대전·충북·경북·제주는 요청할 때만 받음)</td></tr>
+        <tr data-k="hh_loan"><td>지역별 가계대출 (전년 같은 달 대비)</td><td>한국은행 (예금은행 지역별 가계대출)</td><td>매월</td><td>매월 하순쯤 (정해진 날짜는 확인 안 됨)</td><td>두 달 전 자료</td></tr>
         <tr data-k="supply"><td>인허가 · 착공 · 분양 (시 · 도)</td><td>국토교통부 「주택 통계」</td><td>매월</td><td>매월 말</td><td>전월 자료</td></tr>
+        <tr data-k="supply_size"><td>평형별 인허가 (시 · 도)</td><td>국토교통부 「주택 통계」</td><td>매월</td><td>매월 말</td><td>전월 자료</td></tr>
         <tr><td>인허가 (시 · 군 · 구, 세움터)</td><td>국토교통부 건축HUB</td><td>수시</td><td>인허가가 처리되는 대로</td><td>처리된 날 기준</td></tr>
         <tr><td>입주물량 (실적, K-apt)</td><td>국토교통부 공동주택관리정보시스템</td><td>수시</td><td>단지가 등록되는 대로</td><td>사용승인 후 등록</td></tr>
-        <tr><td>입주물량 (앞으로 2년 예정)</td><td>한국부동산원 · 부동산R114 (공공데이터포털)</td><td>반기</td><td>6개월마다 새 파일</td><td>사이트에는 매주 새 파일이 있는지 확인해서 반영</td></tr>
+        <tr data-k="plan"><td>입주물량 (앞으로 2년 예정)</td><td>한국부동산원 · 부동산R114 (공공데이터포털)</td><td>반기</td><td>6개월마다 새 파일</td><td>사이트에는 매주 새 파일이 있는지 확인해서 반영</td></tr>
+        <tr><td>먼 미래 입주물량 (분양 공고)</td><td>한국부동산원 청약홈</td><td>매일</td><td>분양 공고가 나오는 대로</td><td>공고에 적힌 입주예정월</td></tr>
         <tr data-k="conv"><td>전월세전환율</td><td>한국부동산원 「전국주택가격동향조사」</td><td>매월</td><td>매월 중순 (15일쯤)</td><td>전월 자료</td></tr>
         <tr data-k="khai"><td>주택구입부담지수</td><td>한국주택금융공사</td><td>분기</td><td>분기 끝나고 3달쯤 뒤</td><td>직전 분기</td></tr>
         <tr data-k="population"><td>주민등록인구 (적정 공급선, 지역 순서)</td><td>행정안전부</td><td>매월</td><td>매월 초</td><td>전월 말 기준</td></tr>
-        <tr><td>학교 · 학년별 학생 수</td><td>교육부 학교알리미</td><td>매년</td><td>5월쯤 (정시공시)</td><td>그해 4월 1일 기준</td></tr>
-        <tr><td>졸업생 진로 (특목 · 자사고 진학)</td><td>교육부 학교알리미</td><td>매년</td><td>5월쯤</td><td>직전 2월 졸업생 (사이트에는 1년에 한 번 파일로 받아 넣음)</td></tr>
-        <tr><td>교과별 학업성취</td><td>교육부 학교알리미</td><td>연 2회</td><td>4월 · 9월</td><td>직전 학기 (사이트에는 자료 신청 뒤 반영)</td></tr>
+        <tr data-k="migration"><td>인구이동 (시 · 군 · 구 사이)</td><td>국가데이터처 「국내인구이동통계」</td><td>매년</td><td>다음 해 1월 말쯤</td><td>지난해 1년</td></tr>
+        <tr data-k="students"><td>학교 · 학년별 학생 수</td><td>교육부 학교알리미</td><td>매년</td><td>5월쯤 (정시공시)</td><td>그해 4월 1일 기준</td></tr>
+        <tr data-k="career"><td>졸업생 진로 (특목 · 자사고 진학)</td><td>교육부 학교알리미</td><td>매년</td><td>5월쯤</td><td>직전 2월 졸업생 (사이트에는 1년에 한 번 파일로 받아 넣음)</td></tr>
+        <tr data-k="achieve"><td>교과별 학업성취</td><td>교육부 학교알리미</td><td>연 2회</td><td>4월 · 9월</td><td>직전 학기 (사이트에는 자료 신청 뒤 반영)</td></tr>
         <tr><td>국영수 학원 · 교습소</td><td>시·도교육청 (나이스)</td><td>수시</td><td>등록 · 폐원되는 대로</td><td>현재 영업 중인 학원 · 교습소</td></tr>
+        <tr data-k="area"><td>아파트 평형 자료 (공시가격 호별 파일, 급지 탭)</td><td>국토교통부 (공공데이터포털)</td><td>매년</td><td>10월 초쯤 새 파일</td><td>그해 1월 1일 기준</td></tr>
+        <tr><td>부동산 정책 새 발표</td><td>정책브리핑 (국토부 · 금융위 · 재경부 · 국세청)</td><td>매일</td><td>발표되는 대로</td><td>최근 60일</td></tr>
       </tbody>
     </table></div>
     <p class="note sched-note">공표일은 보통 그렇다는 날이고, 기관 사정에 따라 바뀔 수 있습니다. 이 사이트에는 발표 뒤 다음 자동 갱신 때 반영됩니다.
@@ -357,6 +370,7 @@
     <div class="re-subtabs" id="re-subtabs" role="tablist" aria-label="부동산 보기">
       <button type="button" role="tab" data-sub="multi" aria-selected="true">멀티차트</button>
       <button type="button" role="tab" data-sub="supplyvol" aria-selected="false">공급물량</button>
+      <button type="button" role="tab" data-sub="unsold" aria-selected="false">미분양</button>
       <button type="button" role="tab" data-sub="migration" aria-selected="false">인구이동</button>
       <button type="button" role="tab" data-sub="life" aria-selected="false">생활권</button>
       <button type="button" role="tab" data-sub="conv" aria-selected="false">전월세전환율</button>
@@ -475,6 +489,16 @@
           </div>
         </div>
         <p class="note">통계청 국내인구이동통계(전출지·전입지 시·군·구별 이동자수), 1년 합계입니다. 고른 지역 안에서 옮긴 사람은 빼고, 다른 지역과 오간 사람만 셉니다. 시·도를 고르면 같은 시·도 안의 이동은 빠집니다. 새 연도 자료가 나오면 자동으로 바뀝니다.</p>
+      </div>
+    </div>
+    <div id="re-unsold" hidden>
+      <!-- 미분양 단지 (unsold.js): 시·도청 공개 파일의 단지 목록, 시·군·구별로 묶음, 누르면 자세히 -->
+      <div class="uns-wrap">
+        <div id="uns-body"></div>
+        <div id="uns-map-box" hidden>
+          <div id="uns-map" aria-label="미분양 단지 지도"></div>
+          <p class="uns-legend" id="uns-map-note"></p>
+        </div>
       </div>
     </div>
     <p class="note" id="re-note"></p>

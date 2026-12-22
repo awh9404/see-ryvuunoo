@@ -21,12 +21,18 @@ import molit
 import permits
 import recent
 import school
+import unsold
+import vworld
 import stock
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 CONFIG = ROOT / "config.json"
 EXAMPLE = ROOT / "config.example.json"
+
+
+def vworld_key() -> str:
+    return str(load_config().get("vworld_api_key") or "").strip()
 
 
 def load_config() -> dict:
@@ -125,10 +131,29 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/recent":
             # 최근 통계: 저장된 자료(경제지표 캐시·KB 캐시)의 기준월을 cache/recent.json과 비교해 받은 시각을 기록
             try:
-                data = recent.refresh_local(dataset.get(load_config()), kb.load_cache())
+                data = recent.refresh_local(dataset.get(load_config()), kb.load_cache(),
+                                            recent.others((school.output(school.load_cache()) if school.load_cache() else {}).get("meta"), unsold.load_cache()))
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
                 data = recent.load_cache() or {"items": {}}
+            self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+            return
+
+        if url.path == "/api/unsold":
+            # 미분양 단지: 시·도청 파일을 하루 한 번 뒤에서 다시 본다 (처음엔 받을 때까지 빈 목록)
+            unsold.refresh_in_background(24, kapt.load_cache(), str(load_config().get("datagokr_trade_key") or "") if vworld_key() else "")
+            data = unsold.output(unsold.load_cache())
+            data["map"] = bool(vworld_key())   # 지도는 브이월드 키가 있는 내 컴퓨터에서만
+            self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
+
+        if url.path == "/api/unsold-geo":
+            # 미분양 지도: 고른 시·도 단지들의 위치를 그때그때 브이월드에 물어본다 (약관상 저장하지 않음)
+            sido = (parse_qs(url.query).get("sido") or [""])[0]
+            items = (((unsold.load_cache() or {}).get("sido") or {}).get(sido) or {}).get("items")
+            key = vworld_key()
+            data = vworld.locate_all(sido, items, key) if items and key else {"points": [], "error": "자료나 지도 키가 없습니다"}
             self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
             return
 

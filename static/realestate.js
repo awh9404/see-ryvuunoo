@@ -40,6 +40,7 @@ const RE_SUBS = {
   grade: [],    // 급지: 동 단위 급지표를 grade.js가 따로 그린다
   school: [],   // 학군: 막대 4개 + 표 4개를 school.js가 따로 그린다
   migration: [],   // 인구이동: 표 + TOP 10 막대를 migration.js가 따로 그린다
+  unsold: [],      // 미분양: 시·도청 공개 단지 목록을 unsold.js가 따로 그린다
 };
 const reInSub = (sid) => RE_SUBS[re.sub].includes(sid);
 // 기준선: 이 값보다 위/아래로 시장 분위기를 읽는다 (사용자가 정한 값)
@@ -73,7 +74,7 @@ const re = {
   sub: "multi",          // 지금 보고 있는 하위탭
   // 탭마다 켜 둔 자료 (탭을 바꿔도 각자 기억)
   onBy: { multi: new Set(["sale", "jeonse", "ipju"]), deals: new Set(["deal_trade", "deal_jeonse", "deal_wolse"]), khai: new Set(["khai"]), supplyvol: new Set(), life: new Set(), conv: new Set(["conv", "mort_rate", "jeonse_rate"]),
-    outlook: new Set(["sale_outlook", "jeonse_outlook"]), school: new Set(), grade: new Set(), migration: new Set() },
+    outlook: new Set(["sale_outlook", "jeonse_outlook"]), school: new Set(), grade: new Set(), migration: new Set(), unsold: new Set() },
   get on() { return this.onBy[this.sub]; },
   y0: 2000, m0: 1, y1: null, m1: null,
   rebase: null,          // 매매·전세 기준점 'YYYY-MM-01' (null이면 KB 원래 기준)
@@ -207,7 +208,9 @@ const reBaseLine = {
 function reRender() {
   const key = re.region;
   // 학군·급지·인구이동 탭은 기간과 상관없는 자료라 왼쪽 기간 선택을 숨긴다
-  document.getElementById("re-y0").closest(".re-block").hidden = re.sub === "school" || re.sub === "grade" || re.sub === "migration";
+  document.getElementById("re-y0").closest(".re-block").hidden = re.sub === "school" || re.sub === "grade" || re.sub === "migration" || re.sub === "unsold";
+  const uns = re.sub === "unsold";   // 미분양 단지 목록 (unsold.js)
+  if (!uns || !key) unsClear();
   const mig = re.sub === "migration";   // 인구이동 탭은 표 + TOP 10 막대 (migration.js)
   if (!mig || !key) { document.getElementById("re-mig").hidden = true; migClear(); }
   // 생활권 탭은 왼쪽에서 고른 한 지역이 아니라 체크한 여러 지역으로 그린다 (life.js)
@@ -241,7 +244,7 @@ function reRender() {
   document.getElementById("re-school").hidden = !sch;
   const grd = re.sub === "grade";    // 급지 탭은 표 하나 (grade.js)
   if (!grd) document.getElementById("re-grade").hidden = true;
-  document.getElementById("re-chart-box").hidden = sup || sch || grd || mig;
+  document.getElementById("re-chart-box").hidden = sup || sch || grd || mig || uns;
   if (!sch) schClear();
   if (sup) {
     if (charts["chart-re"]) { charts["chart-re"].destroy(); delete charts["chart-re"]; }
@@ -261,6 +264,11 @@ function reRender() {
   if (mig) {
     for (const id of ["chart-re", "chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
     migRender(key);
+    return;
+  }
+  if (uns) {
+    for (const id of ["chart-re", "chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    unsRender(key);
     return;
   }
   for (const id of ["chart-sup1", "chart-sup2", "chart-sup3"]) if (charts[id]) { charts[id].destroy(); delete charts[id]; }

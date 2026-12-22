@@ -956,6 +956,7 @@ class BuildTest(unittest.TestCase):
              mock.patch.object(build.molit, "load_cache", return_value=None), \
              mock.patch.object(build.permits, "load_cache", return_value=None), \
              mock.patch.object(build.school, "load_cache", return_value={"version": 2}), \
+             mock.patch.object(build.unsold, "fetch", return_value={"sido": {}, "errors": {}}), \
              mock.patch.object(build.school, "output", side_effect=UnicodeDecodeError("cp949", b"\xff", 0, 1, "x")), \
              redirect_stdout(out):
             for k in ("GITHUB_ACTIONS", "PREV_CACHE_URL", "PREV_KB_URL"):

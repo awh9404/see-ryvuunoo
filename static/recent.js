@@ -12,6 +12,11 @@
     { k: "fx_reserves", name: "외환보유액", d: [3, 5] },
     { k: "money", name: "통화량 M1·M2", d: [13, 16] },
     { k: "conv", name: "전월세전환율", d: [15, 15] },
+    { k: "cofix", name: "코픽스", d: [15, 17] },
+    { k: "hh_loan", name: "지역별 가계대출", d: [17, 25] },
+    { k: "cpi", name: "소비자물가", d: [2, 6] },
+    { k: "gdp", name: "실질 GDP·내수경기", d: [15, 28], months: [1, 4, 7, 10] },
+    { k: "migration", name: "인구이동", d: [25, 31], months: [1] },
     { k: "mortgage", name: "주담대·전세대출 금리", d: [25, 30] },
     { k: "survey", name: "대출행태서베이", d: [15, 28], months: [1, 4, 7, 10] },
     { k: "kb_month", name: "KB 월간 주택 통계", d: [28, 3] },
@@ -28,6 +33,7 @@
   const toDate = (s) => new Date(s.replace(" ", "T"));     // "2026-12-14 07:02" (한국 시간)
   const period = (it) => {
     const [y, m] = it.period.split("-").map(Number);
+    if (it.freq === "Y") return `${y}년`;
     return it.freq === "Q" ? `${y} ${Math.floor((m - 1) / 3) + 1}분기` : `${y}.${String(m).padStart(2, "0")}`;
   };
   const seen = (s) => s.slice(0, 10).replaceAll("-", ".") + s.slice(10);
@@ -87,7 +93,7 @@
     for (const g of all) {
       g.label = g.names.length > 1 ? `${g.names[0]} 외 ${g.names.length - 1}개` : g.names[0];
       if (g.t === "past") {
-        g.when = md(g.s);
+        g.when = (g.keys.length === 1 && byKey[g.keys[0]].about?.replace(/^\d{4}\./, "")) || md(g.s);   // 며칠인지 정확히 모르는 것
         g.title = `${g.when} 들어옴: ${g.names.join(", ")}`;
       } else {
         g.when = new Set(g.whens).size === 1 ? g.whens[0] : `${md(g.s)}부터`;
@@ -166,7 +172,7 @@
       return (desc ? -c : c) || b.seen_at.localeCompare(a.seen_at);
     });
     document.querySelector("#recent-table tbody").innerHTML = rows.map((it) =>
-      `<tr><td>${esc(it.name)}</td><td>${esc(seen(it.seen_at))}</td><td>${esc(period(it))}</td></tr>`).join("");
+      `<tr><td>${esc(it.name)}</td><td>${esc(it.about || seen(it.seen_at))}</td><td>${esc(period(it))}</td></tr>`).join("");
     for (const th of document.querySelectorAll("#recent-table th[data-k]")) {
       const on = th.dataset.k === key;
       th.setAttribute("aria-sort", on ? (desc ? "descending" : "ascending") : "none");
