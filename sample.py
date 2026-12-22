@@ -171,6 +171,9 @@ def generate(today: date | None = None) -> dict[str, Series]:
     while sat <= today:
         weeks.append(sat.isoformat())
         sat += timedelta(days=7)
+    # 금속·선행지수·실질금리: 유가 모양을 크기만 바꿔 쓴다 (샘플)
+    for sid, a, b in (("gold", 20, 300), ("silver", .3, 2), ("copper", 80, 1500), ("us_cli", .03, 97), ("us_real10", .02, -.5)):
+        raw[sid] = [(d, round(v * a + b, 2)) for d, v in raw["oil_wti"]]
     raw["us_icsa"] = [(w, round(v, -3)) for w, v in
                       zip(weeks, _walk(urng, len(weeks), 250_000, 8_000, 150_000, 700_000, 0.02, 330_000))]
     # 경제성장률·물가·미국 기준금리 장기 (2000~): 다른 샘플 값이 바뀌지 않게 따로 난수를 쓴다

@@ -32,6 +32,8 @@ GROUPS: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
     "us_cpi":      ("미국 CPI", "M", ("us_cpi_yoy", "us_core_cpi_yoy"), ()),
     "us_pce":      ("미국 PCE", "M", ("us_pce_yoy", "us_core_pce_yoy"), ()),
     "us_unrate":   ("미국 실업률", "M", ("us_unrate",), ()),
+    "us_cli":      ("미국 경기선행지수", "M", ("us_cli",), ()),
+    "copper":      ("구리 가격", "M", ("copper",), ()),
     "kb_month":    ("KB 월간 시계열", "M", (), ()),            # kb.json에서
     "unsold":      ("미분양·준공후미분양", "M", (), ("unsold", "unsold_done")),
     "khai":        ("주택구입부담지수", "Q", (), ("khai",)),
@@ -50,7 +52,7 @@ GROUPS: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
 }
 # 기록에 넣지 않는 것: 매일·매주 바뀌거나, 위 묶음의 자료로 계산한 값
 SKIP = {"kr_base_rate", "kr_usdkrw", "kr_ktb10", "kr_usdkrw_m_long", "us_fed_upper", "us_fed_lower", "us_ust10", "kr_bank_bond5", "kr_base_rate_m", "us_fed_m",
-        "us_icsa", "oil_wti", "oil_brent", "ktb10", "kr_fixed_spread", "kr_mortgage_spread", "m1m2_new", "m1m2_long", "m1m2_long_new"}
+        "us_icsa", "oil_wti", "oil_brent", "gold", "silver", "us_real10", "ktb10", "kr_fixed_spread", "kr_mortgage_spread", "m1m2_new", "m1m2_long", "m1m2_long_new"}
 # 기록에 넣기 전에 들어온 자료 중 들어온 때를 아는 것 (2026-12-17 오후에는 9월분, 12-22 07:33 사이트에는 10월분)
 KNOWN = {("hh_loan", "2026-10"): {"seen_at": "2026-12-22 07:33", "about": "2026.12.17~22 사이"}}
 

@@ -94,6 +94,10 @@
         <tr data-k="us_unrate"><td>실업률</td><td>노동통계국 (BLS) 고용보고서</td><td>매월</td><td>매월 첫째 금요일 밤 10시 30분 (서머타임 때 9시 30분)</td><td>전월 자료</td></tr>
         <tr><td>신규 실업수당청구</td><td>미국 노동부</td><td>매주</td><td>매주 목요일 밤 10시 30분 (서머타임 때 9시 30분)</td><td>지난주 (토요일까지)</td></tr>
         <tr><td>국제유가 (WTI · 브렌트)</td><td>뉴욕 · 런던 선물시장</td><td>매일</td><td>거래일마다</td><td>당일 (사이트에는 월평균)</td></tr>
+        <tr><td>금 · 은</td><td>뉴욕 선물시장</td><td>매일</td><td>거래일마다</td><td>당일 (사이트에는 월평균)</td></tr>
+        <tr data-k="copper"><td>구리 (1톤 가격)</td><td>국제통화기금 (IMF)</td><td>매월</td><td>매월 중순~하순 (날짜가 일정하지 않음)</td><td>전월 평균</td></tr>
+        <tr data-k="us_cli"><td>미국 경기선행지수</td><td>OECD</td><td>매월</td><td>매월 15일쯤</td><td>전월 자료</td></tr>
+        <tr><td>미국 실질금리 (물가연동국채 TIPS 10년)</td><td>미국 재무부 · 연준 (H.15)</td><td>매일</td><td>영업일마다</td><td>사이트에는 월평균 (매월 1일쯤 전월 평균)</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -335,6 +339,34 @@
     </div>
     <div class="chart-box xtall"><canvas id="chart-us-oil" aria-label="WTI와 브렌트유 월평균 가격"></canvas></div>
     <p class="note" id="us-oil-note"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="cu-title">
+    <div class="panel-head">
+      <h2 id="cu-title">구리 · 미국 경기선행지수</h2>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-copper" aria-label="구리 가격과 미국 경기선행지수"></canvas></div>
+    <div class="dd-range" id="cu-range">
+      <div class="dd-track"></div><div class="dd-sel" id="cu-sel"></div>
+      <input type="range" id="cu-from" aria-label="보는 기간 시작 달">
+      <input type="range" id="cu-to" aria-label="보는 기간 끝 달">
+    </div>
+    <div class="dd-range-lab"><span id="cu-from-l"></span><span id="cu-to-l"></span></div>
+    <p class="note" id="cu-note"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="au-title">
+    <div class="panel-head">
+      <h2 id="au-title">금 · 은 · 실질금리</h2>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-gold" aria-label="금과 은 가격, 미국 실질금리"></canvas></div>
+    <div class="dd-range" id="au-range">
+      <div class="dd-track"></div><div class="dd-sel" id="au-sel"></div>
+      <input type="range" id="au-from" aria-label="보는 기간 시작 달">
+      <input type="range" id="au-to" aria-label="보는 기간 끝 달">
+    </div>
+    <div class="dd-range-lab"><span id="au-from-l"></span><span id="au-to-l"></span></div>
+    <p class="note" id="au-note"></p>
   </section>
 
   <section class="panel" aria-labelledby="us-job-title">

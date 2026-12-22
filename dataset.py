@@ -15,6 +15,7 @@ import kfb
 import kofia
 import kosis
 import policy
+import recent
 import sample
 from indicators import FULL_START, RAW, START, SURVEY_GROUPS, UNSOLD_REGIONS
 from sources import SourceError, fetch_ecos, fetch_ecos_regions, fetch_fred, fetch_yahoo_monthly
@@ -23,7 +24,7 @@ ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache" / "data.json"
 _lock = threading.Lock()
 VERBOSE = bool(os.environ.get("GITHUB_ACTIONS"))  # GitHub에서는 지표별 진행 상황을 기록
-CACHE_VERSION = 19  # 지표 구성이 바뀌면 올려서 예전 캐시를 버린다
+CACHE_VERSION = 20  # 지표 구성이 바뀌면 올려서 예전 캐시를 버린다 (20: 금속·미국 경기선행지수·실질금리)
 
 
 # ── 수집 ────────────────────────────────────────────────────────────
@@ -252,6 +253,26 @@ def _meta(sid: str) -> dict:
             "source": {"ecos": "한국은행 ECOS", "fred": "FRED", "yahoo": "야후 파이낸스"}[s["source"]]}
 
 
+# 마지막 자료가 이만큼(일) 지나면 출처가 조용히 멈춘 것으로 보고 화면에 알린다 (사용자 요청 2026-12-22:
+# 참고하던 사이트의 금·은·구리가 멈춘 채 방치된 것을 보고). 제때 나오는 자료의 가장 늦은 간격보다 넉넉히 잡았다.
+STOP_DAYS = {"D": 21, "W": 28, "M": 150, "Q": 290}
+
+
+def stopped(series: dict, realestate: dict, today: date) -> list[dict]:
+    """받기는 되는데 새 값이 오래 안 나오는 지표 → [{id, name, message}]."""
+    last = {k: (s["name"], s["freq"], s["points"][-1][0]) for k, s in series.items() if s.get("points") and not s.get("sample")}
+    for k, r in realestate.items():
+        ends = [recent._last_ym(p) for p in (r.get("data") or {}).values() if isinstance(p, list)] if isinstance(r, dict) else []
+        if any(ends) and k not in last:
+            last[k] = (r["meta"]["name"], r["meta"].get("freq", "M"), max(e for e in ends if e) + "-01")
+    out = []
+    for k, (name, freq, day) in last.items():
+        if (today - date.fromisoformat(day)).days > STOP_DAYS.get(freq, 10 ** 6):
+            out.append({"id": f"stopped_{k}", "name": name,
+                        "message": f"{day[:7].replace('-', '.')} 뒤로 새 자료가 안 나옵니다. 출처가 멈췄거나 바뀌었는지 확인이 필요합니다"})
+    return out
+
+
 def build(cache: dict, today: date | None = None) -> dict:
     today = today or date.today()
     raw, sample_ids = cache["raw"], set(cache.get("sample_ids", []))
@@ -330,8 +351,8 @@ def build(cache: dict, today: date | None = None) -> dict:
     put("us_core_pce_yoy", calc.yoy(raw["us_core_pce"]),
         {"name": "미국 근원PCE YoY", "unit": "%", "freq": "M", "source": "FRED (계산)"}, ["us_core_pce"])
 
-    # ── 미국 실업률(월)·신규 실업수당청구(주간), 국제유가 월평균(달러/배럴)
-    for sid in ("us_unrate", "us_icsa", "oil_wti", "oil_brent"):
+    # ── 미국 실업률(월)·신규 실업수당청구(주간), 국제유가 월평균(달러/배럴), 금속, 미국 경기선행지수·실질금리
+    for sid in ("us_unrate", "us_icsa", "oil_wti", "oil_brent", "gold", "silver", "copper", "us_cli", "us_real10"):
         put(sid, raw[sid], _meta(sid), [sid])
 
     # ── M1/M2 비율 (평잔 원계열)
@@ -413,7 +434,7 @@ def build(cache: dict, today: date | None = None) -> dict:
                                         "source": f"한국은행 ECOS 예금은행 {name} 금리(신규취급액)"},
                                "data": {"전국": _pack(raw[rid])}}
 
-    errors = cache.get("errors", [])
+    errors = [*cache.get("errors", []), *stopped(out, realestate, today)]
     n_sample = sum(1 for v in out.values() if v["sample"])
     mode = "sample" if n_sample == len(out) else ("mixed" if n_sample else "live")
     return {

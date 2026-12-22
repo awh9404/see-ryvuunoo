@@ -471,6 +471,42 @@ function renderUsOil() {
     "회색 구간은 코로나 팬데믹 경기침체(2020.02~04)입니다.";
 }
 
+/* ── 구리 · 미국 경기선행지수 / 금 · 은 · 실질금리 (유가 아래, 사용자 참고 사진과 같은 자료) ───────── */
+const monthName = (m) => `${m.slice(0, 4)}년 ${+m.slice(5, 7)}월`;
+// items: [자료 키, 이름, 색, 단위, 축, 값 글자]. 첫 선은 왼쪽 눈금, y1·y2는 오른쪽 눈금(R)
+function metalChart(prefix, id, items, y2) {
+  const months = [...new Set(items.flatMap(([k]) => S(k).points.map((p) => p[0].slice(0, 7))))].filter((m) => m >= S(items[0][0]).points[0][0].slice(0, 7)).sort();
+  const [a, b] = rangeSlider(prefix, months, "2014-10", monthName, "달");
+  const lo = `${months[a]}-01`, hi = `${months[b]}-31`;
+  const sets = items.map(([k, label, color, unit, axis, end]) => {
+    const p = S(k).points.filter((q) => q[0] >= lo && q[0] <= hi);
+    return line(axis === "y" ? label : `${label} (R)`, p, color, { unit, yAxisID: axis, borderWidth: 2, endText: p.length ? `${label} ${end(p.at(-1)[1])}` : label });
+  });
+  const opts = baseOptions({ freq: "M", y1: true });
+  opts.scales.y.ticks.color = items[0][2];
+  opts.scales.y1.ticks.color = items.find((x) => x[4] === "y1")[2];
+  if (y2) opts.scales.y2 = { ...opts.scales.y1, ticks: { color: items.find((x) => x[4] === "y2")[2], callback: (v) => `${v}%` } };
+  opts.layout = { padding: { right: 112 } };   // 오른쪽: 선 끝 이름표
+  opts.plugins.shadeBands = { bands: US_SHADES, fill: alpha(css("--muted"), 0.18), text: css("--muted") };
+  draw(id, { data: { datasets: sets }, options: opts, plugins: [shadeBands, endLabels] });
+}
+const comma = (v) => Math.round(v).toLocaleString("ko-KR");
+function renderCopper() {
+  if (!S("copper") || !S("us_cli")) return;
+  metalChart("cu", "chart-copper", [["copper", "구리", MOM_COLOR, "달러", "y", comma], ["us_cli", "경기선행지수", YOY_COLOR, "", "y1", (v) => v.toFixed(1)]]);
+  $("#cu-note").textContent = "(R)은 오른쪽 눈금입니다. 구리는 국제통화기금(IMF)의 월평균 시세(달러/톤), 미국 경기선행지수는 OECD가 매달 내는 값으로 " +
+    "앞으로의 경기를 미리 보여 줍니다. 100이 평소 수준이고, 100보다 높으면서 오르면 경기가 좋아지는 쪽입니다. 뉴스에 나오는 컨퍼런스보드 지수와는 다릅니다. " +
+    `전체 자료: 구리 ${coverage("copper")}, 경기선행지수 ${coverage("us_cli")}. 출처: FRED. 회색 구간은 코로나 팬데믹 경기침체(2020.02~04)입니다.`;
+}
+function renderGold() {
+  if (!S("gold") || !S("silver") || !S("us_real10")) return;
+  metalChart("au", "chart-gold", [["gold", "금", MOM_COLOR, "달러", "y", comma], ["silver", "은", YOY_COLOR, "달러", "y1", (v) => v.toFixed(1)],
+    ["us_real10", "실질금리", "#8f6fd0", "%", "y2", (v) => `${v.toFixed(2)}%`]], true);
+  $("#au-note").textContent = "(R)은 오른쪽 눈금입니다. 금·은은 뉴욕 선물의 하루 종가를 달마다 평균한 값(달러/온스)이고 이번 달은 오늘까지의 평균입니다. " +
+    "실질금리는 미국 물가연동국채(TIPS) 10년 금리로, 물가 상승을 빼고 실제로 남는 이자입니다. 금은 이자가 없어서 보통 실질금리가 오르면 불리하고 내리면 유리하다고 보지만, 2024~2025년처럼 실질금리가 높아도 금이 오른 때도 있습니다. " +
+    `전체 자료: 금 ${coverage("gold")}, 은 ${coverage("silver")}, 실질금리 ${coverage("us_real10")}. 출처: 야후 파이낸스, FRED. 회색 구간은 코로나 팬데믹 경기침체(2020.02~04)입니다.`;
+}
+
 /* ── 미국 실업: 실업률(월, 왼쪽 눈금) + 신규 실업수당청구(주간, 오른쪽 눈금) ── */
 function renderUsJob() {
   if (!S("us_unrate") || !S("us_icsa")) return;
@@ -804,7 +840,7 @@ function renderStatus() {
 }
 function renderAll() {
   renderStatus(); renderHero(); renderTiles(); renderBond(); renderFx();
-  renderGrowth(); renderLong(); renderMoney(); renderDomestic(); renderSurvey(); renderMortgage(); renderBankBond(); renderUsCpi(); renderUsPce(); renderUsOil(); renderUsJob();
+  renderGrowth(); renderLong(); renderMoney(); renderDomestic(); renderSurvey(); renderMortgage(); renderBankBond(); renderUsCpi(); renderUsPce(); renderUsOil(); renderCopper(); renderGold(); renderUsJob();
 }
 
 // 받는 중이거나 받아 둔 경제지표 자료. 부동산 탭도 이것을 같이 써서 같은 큰 파일을 두 번 받지 않는다.
@@ -890,7 +926,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // 내수경기 기간 막대: 끄는 동안 그림을 바로 바꾼다 (한 화면에 한 번만)
   let ddFrame = 0;
   for (const [id, fn] of [["#dd-from", renderDomestic], ["#dd-to", renderDomestic],
-                          ["#bb-from", renderBankBond], ["#bb-to", renderBankBond]]) {
+                          ["#bb-from", renderBankBond], ["#bb-to", renderBankBond],
+                          ["#cu-from", renderCopper], ["#cu-to", renderCopper], ["#au-from", renderGold], ["#au-to", renderGold]]) {
     $(id).addEventListener("input", () => {
       cancelAnimationFrame(ddFrame);
       ddFrame = requestAnimationFrame(fn);

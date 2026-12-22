@@ -115,6 +115,13 @@ RAW = {
     # ── 국제유가 (야후 파이낸스, 최근월 선물 일별 종가의 월평균, 달러/배럴). WTI 2000.08~, 브렌트 2007.07~
     "oil_wti": yahoo("CL=F", start=date(2000, 1, 1), name="WTI", unit="달러"),
     "oil_brent": yahoo("BZ=F", start=date(2000, 1, 1), name="브렌트유", unit="달러"),
+    # ── 금속·미국 경기선행지수·실질금리 (사용자 참고 사진과 같은 자료, 2026-12-22 확인)
+    #   구리: IMF 월평균(런던 시세, 달러/톤), 선행지수: OECD CLI(진폭조정), 실질금리: 미국 물가연동국채(TIPS) 10년 월평균
+    "gold": yahoo("GC=F", start=date(2000, 1, 1), name="금", unit="달러"),
+    "silver": yahoo("SI=F", start=date(2000, 1, 1), name="은", unit="달러"),
+    "copper": fred("PCOPPUSDM", "M", full=True, name="구리", unit="달러"),
+    "us_cli": fred("USALOLITOAASTSAM", "M", full=True, name="미국 경기선행지수(OECD)", unit=""),
+    "us_real10": fred("FII10", "M", full=True, name="미국 실질금리(TIPS 10년)", unit="%"),
 }
 
 # ── 미분양주택 (국토교통부 집계, ECOS 901Y074, 월별, 2007.01~, 단위: 호)

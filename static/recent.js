@@ -26,6 +26,7 @@
     { k: "us_cpi", name: "미국 CPI", d: [10, 15] },
     { k: "us_pce", name: "미국 PCE", d: [25, 31] },
     { k: "us_unrate", name: "미국 실업률", nth: [5, 1], plus: 0 },
+    { k: "us_cli", name: "미국 경기선행지수", d: [15, 17] },
     { k: "us_money", name: "미국 M1·M2", nth: [2, 4], plus: 1 },
   ];
 
