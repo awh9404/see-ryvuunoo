@@ -37,15 +37,25 @@ TABLES = [
 ]
 
 
+DOWN_S = 600            # 끝내 접속하지 못했으면 이만큼은 막힌 것으로 보고, 다음 자료는 한 번만 짧게 묻는다
+DOWN_TIMEOUT = 15       # (2026-12-23 깃허브에서 자료마다 90초씩 세 번 기다리다 25분을 넘겨 사이트를 못 올림)
+_down_at: float | None = None
+
+
 def _get(params: dict, timeout: float = 90, tries: int = NET_TRIES) -> list:
+    global _down_at
+    if _down_at is not None and time.monotonic() - _down_at < DOWN_S:
+        timeout, tries = min(timeout, DOWN_TIMEOUT), 1
     q = urllib.parse.urlencode({**params, "method": "getList", "format": "json", "jsonVD": "Y"})
     for i in range(tries):
         try:
             with urllib.request.urlopen(f"{URL}?{q}", timeout=timeout) as r:
                 data = json.loads(r.read().decode("utf-8"))
+            _down_at = None
             break
         except Exception as e:  # noqa: BLE001 — 접속 실패는 잠깐 쉬었다가 다시
             if i == tries - 1:
+                _down_at = time.monotonic()
                 raise SourceError(f"KOSIS 접속 실패({tries}번 시도): {net_reason(e)}") from None
             time.sleep(5 * (i + 1))
     if isinstance(data, dict):  # 오류는 {err, errMsg}

@@ -31,6 +31,9 @@ class RetryTest(unittest.TestCase):
             p = mock.patch.object(mod.time, "sleep", lambda *_: None)
             p.start()
             self.addCleanup(p.stop)
+        p = mock.patch.object(kosis, "_down_at", None)
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_kosis_retries_then_ok(self):
         fake, calls = flaky(2, json.dumps([{"C1": "11"}]).encode())
@@ -53,6 +56,32 @@ class RetryTest(unittest.TestCase):
             with self.assertRaises(SourceError):
                 kosis._get({"tblId": "x"})
         self.assertEqual(calls["n"], 1)
+
+    def test_kosis_down_asks_short_until_back(self):
+        """한 번 끝내 막혔으면 다음 자료는 짧게 한 번만 묻고, 답이 오거나 10분이 지나면 원래대로 (2026-12-23)."""
+        waits, ok, now = [], [False], [1000.0]
+
+        def fake(*_a, timeout, **_k):
+            waits.append(timeout)
+            if not ok[0]:
+                raise urllib.error.URLError("timed out")
+            return io.BytesIO(b"[]")
+
+        def ask():
+            waits.clear()
+            try:
+                kosis._get({"tblId": "x"})
+            except SourceError:
+                pass
+            return list(waits)
+        with mock.patch.object(kosis.urllib.request, "urlopen", side_effect=fake), mock.patch.object(kosis.time, "monotonic", lambda: now[0]):
+            self.assertEqual(ask(), [90, 90, 90])
+            self.assertEqual(ask(), [15])
+            now[0] += 601
+            self.assertEqual(ask(), [90, 90, 90])
+            ok[0] = True
+            self.assertEqual(ask(), [15])
+            self.assertEqual(ask(), [90])
 
     def test_hf_retries_then_ok(self):
         fake, calls = flaky(1, json.dumps({"ok": 1}).encode())
