@@ -136,6 +136,11 @@ class KaptNameTest(unittest.TestCase):
 
 
 class FetchTest(unittest.TestCase):
+    def setUp(self):   # 깃허브에서 검사해도 내 PC처럼 직접 받는 길을 본다 (깃허브의 길은 ViaPcTest)
+        env = mock.patch.dict("os.environ", {"GITHUB_ACTIONS": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_failure_keeps_previous(self):
         prev = {"version": unsold.VERSION, "sido": {"대구": {"month": "2026-09", "items": [{"name": "옛"}]}}}
         with mock.patch.dict(unsold.SITES, {"대구": mock.Mock(side_effect=unsold.SourceError("막힘"))}, clear=True):
