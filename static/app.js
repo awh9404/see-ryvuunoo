@@ -802,6 +802,7 @@ function renderMortgage() {
 
 /* ── 선 끝 꼬리표 ─────────────────────────────────── */
 /* 각 선의 끝에 "이름 값" 꼬리표를 붙이는 플러그인 (겹치면 위아래로 밀어냄) */
+const endTextOf = (ds) => ds.endText ?? `${ds.short || ds.label} ${ds.data.at(-1).y.toFixed(2)}`;
 const endLabels = {
   id: "endLabels",
   afterDatasetsDraw(chart) {
@@ -810,7 +811,7 @@ const endLabels = {
       const meta = chart.getDatasetMeta(i);
       const pt = meta.data.at(-1);
       if (!pt || !chart.isDatasetVisible(i)) return null;
-      return { y: pt.y, x: pt.x, color: ds.borderColor, text: ds.endText ?? `${ds.short || ds.label} ${ds.data.at(-1).y.toFixed(2)}` };
+      return { y: pt.y, x: pt.x, color: ds.borderColor, text: endTextOf(ds) };
     }).filter(Boolean).sort((p, q) => p.y - q.y);
     for (let i = 1; i < items.length; i++) items[i].y = Math.max(items[i].y, items[i - 1].y + 15);
     ctx.save();

@@ -1,7 +1,7 @@
 "use strict";
 /* 부동산 > 생활권: 왼쪽 목록에서 여러 지역을 체크하면 입주물량(연도별 막대)을 지역별 색으로 쌓아 더하고,
    적정 수요(고른 지역 인구 합 × 0.5%)를 점선으로 그린다. 지역마다 KB 매매·전세지수 선을 따로 켜고 끈다 (처음엔 모두 꺼짐).
-   realestate.js의 re, esc, reRegion, reTitle, reLast, rePoints, ipjuProper와 app.js의 charts, css, alpha, line, baseOptions, endLabels를 함께 쓴다. */
+   realestate.js의 re, esc, reRegion, reTitle, reLast, rePoints, ipjuProper, endRoom, endNames와 app.js의 charts, css, alpha, line, baseOptions를 함께 쓴다. */
 
 const LIFE = {
   keys: [],             // 고른 지역 (고른 순서 = 막대 쌓는 순서 = 색 순서)
@@ -163,7 +163,7 @@ function lifeRender() {
   opts.scales.y_ipju = { position: "left", stacked: true, beginAtZero: true, grace: "6%",
     ticks: { color: css("--muted"), callback: (v) => lifeK(v) }, grid: { color: css("--rule") }, border: { display: false } };
   if (anyLine) opts.scales.y_price = { position: "right", beginAtZero: false, grace: "4%", ticks: { color: css("--muted") }, grid: { display: false }, border: { display: false } };
-  opts.layout = { padding: { top: 34, right: 150 } };
+  opts.layout = { padding: { top: 34, right: endRoom(150) } };
   opts.plugins.legend.display = false;
   // 마우스를 올리면 지역별 값 아래에 막대 합계
   opts.plugins.tooltip.callbacks.title = (items) => (items.length ? `${items[0].raw.x.slice(0, 4)}년` : "");
@@ -173,7 +173,7 @@ function lifeRender() {
   };
   lifeClear();
   charts["chart-life"] = new Chart(document.getElementById("chart-life"),
-    { type: "bar", data: { datasets: sets }, options: opts, plugins: [lifeVals, endLabels] });
+    { type: "bar", data: { datasets: sets }, options: opts, plugins: [lifeVals, endNames] });
 
   document.getElementById("re-sub").textContent = pop
     ? `${keys.length}곳 · 주민등록인구 합 ${(pop / 10000).toFixed(1)}만 명 · 막대는 입주물량(지역별로 쌓음), 선은 KB 지수`

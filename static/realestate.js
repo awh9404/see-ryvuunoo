@@ -414,7 +414,7 @@ function reRender() {
   delete opts.scales.y;
   Object.assign(opts.scales, scales);
   if (re.sub === "conv") opts.scales.x.min = new Date(`${from}T00:00`).getTime();   // 2011년 1월부터 (아래 차트와 같은 폭)
-  opts.layout = { padding: { top: 34, right: 160 } };  // 선 끝 이름표 자리 (예: "전세수급(경상북도) 172.85")
+  opts.layout = { padding: { top: 34, right: endRoom(160) } };  // 선 끝 이름표 자리 (예: "전세수급(경상북도) 172.85")
   opts.plugins.legend.display = false;   // 선 끝에 이름이 붙으므로
   opts.plugins.eventLines = { events: EVENTS, rule: css("--muted"), muted: css("--muted"), ink: css("--ink") };
   const multi = re.sub === "multi";
@@ -428,7 +428,7 @@ function reRender() {
   };
   if (charts["chart-re"]) charts["chart-re"].destroy();
   charts["chart-re"] = new Chart(document.getElementById("chart-re"),
-    { type: "line", data: { datasets: sets }, options: opts, plugins: [eventLines, endLabels, reBaseLine] });
+    { type: "line", data: { datasets: sets }, options: opts, plugins: [eventLines, endNames, reBaseLine] });
 
   document.getElementById("re-title").textContent = reTitle(key);
   const base = re.rebase ? `${fmtDate(re.rebase, "M")} = 100` : "2022.01 = 100 (KB 원래 기준)";
@@ -472,6 +472,30 @@ function loanNote() {
   return ` 가계대출: 한국은행 예금은행 지역별 가계대출 잔액이 1년 전 같은 달보다 몇 % 늘었는지입니다(${fmtDate(last, "M")}까지, 0%보다 아래면 대출이 줄어든 것).` +
     " 은행만 센 값이라 새마을금고·상호금융·저축은행 등은 빠져 있습니다.";
 }
+
+// 선 끝 이름표: 넓은 화면은 그래프 오른쪽(endLabels), 휴대폰은 그래프가 눌리지 않게 그래프 아래 목록으로
+// (사용자 요청 2026-12-23, 생활권 탭도 같이 씀)
+const rePhone = matchMedia("(max-width: 600px)");
+const endRoom = (right) => (rePhone.matches ? 6 : right);   // 그래프 오른쪽에 비워 둘 폭
+const endNames = {
+  id: "endNames",
+  afterInit(chart) {
+    if (!rePhone.matches) return;
+    const box = document.createElement("div");
+    box.className = "end-names";
+    for (const ds of chart.data.datasets) {
+      const text = ds.data.length ? endTextOf(ds) : "";
+      if (!text) continue;
+      const s = document.createElement("span");
+      s.textContent = text; s.style.color = ds.borderColor;
+      box.append(s);
+    }
+    chart.canvas.parentNode.after(box);
+    chart.$endNames = box;
+  },
+  beforeDestroy(chart) { chart.$endNames?.remove(); },
+  afterDatasetsDraw(chart) { if (!chart.$endNames) endLabels.afterDatasetsDraw(chart); },
+};
 
 // 청약홈 분양 공고로 센 해의 입주물량 막대: 옅은 바탕 + 빗금 (공식 입주예정과 구분, 생활권 탭도 같이 씀)
 const reStripes = {};
@@ -562,12 +586,12 @@ function reConv2(key, from, to) {
   // 이 차트에 마우스를 올리면 위 차트에도 같은 달을 함께 표시 (사용자 요청)
   opts.onHover = (evt, _els, chart) => reHoverSync(chart, charts["chart-re"], evt);
   opts.scales.x.min = new Date(`${from}T00:00`).getTime();   // 자료가 늦게 시작해도 2011년 1월부터 그림
-  opts.layout = { padding: { top: 34, right: 160 } };
+  opts.layout = { padding: { top: 34, right: endRoom(160) } };
   opts.plugins.legend.display = false;
   opts.plugins.eventLines = { events: EVENTS, rule: css("--muted"), muted: css("--muted"), ink: css("--ink") };
   if (charts["chart-re2"]) charts["chart-re2"].destroy();
   charts["chart-re2"] = new Chart(document.getElementById("chart-re2"),
-    { type: "line", data: { datasets: sets }, options: opts, plugins: [eventLines, endLabels] });
+    { type: "line", data: { datasets: sets }, options: opts, plugins: [eventLines, endNames] });
   // 마우스가 아래 차트 밖으로 나가면 위 차트의 표시도 지운다
   document.getElementById("chart-re2").onmouseleave = () => {
     const c = charts["chart-re2"]; if (c) reHoverSync(c, charts["chart-re"], { type: "mouseout", x: -1, y: -1 });
@@ -821,5 +845,6 @@ async function reInit() {
     });
   }
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => re.data && reRender());
+  rePhone.addEventListener("change", () => re.data && reRender());   // 휴대폰을 돌리거나 창 폭이 바뀌면 이름표 자리를 다시 정함
 }
 window.reInit = reInit;

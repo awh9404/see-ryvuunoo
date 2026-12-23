@@ -203,13 +203,14 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
 .eco-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .eco-subtabs { margin: 0 0 -8px; }
 /* 부동산 하위탭 (멀티차트 / 거래량 / 구입부담) */
-.re-subtabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rule); margin: -4px 0 14px; }
-.re-subtabs button {
+.re-subtabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--rule); margin: -4px 0 14px; }
+.re-subtabs button { white-space: nowrap;   /* 좁은 화면에서 글자가 세로로 찌그러지지 않고 다음 줄로 넘어가게 */
   padding: 8px 16px; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 700; font-size: .95rem;
   cursor: pointer; border-bottom: 2.5px solid transparent; margin-bottom: -1px;
 }
 .re-subtabs button:hover { color: var(--ink); }
 .re-subtabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+@media (max-width: 600px) { .re-subtabs button { padding: 8px 9px; } }
 .re-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .re-chip {
   display: inline-flex; align-items: center; gap: 6px; border: 0; cursor: pointer;
@@ -225,6 +226,7 @@ main.re { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px;
 .re-sub { font-size: .82rem; color: var(--muted); }
 .chart-box.re-chart { height: min(68vh, 640px); cursor: crosshair; }
 .re-h3 { font-size: 1.2rem; font-weight: 800; letter-spacing: -.01em; margin: 22px 0 4px; }
+.end-names { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 4px; font-size: .82rem; font-weight: 600; }   /* 휴대폰: 선 이름과 마지막 값 */
 .chart-box.re-chart.re-chart2 { height: min(56vh, 520px); }
 .re-main [hidden] { display: none !important; }
 
