@@ -28,6 +28,7 @@ import school
 import stale
 import stock
 import unsold
+import vworld
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "site"
@@ -80,7 +81,7 @@ def main() -> int:
     shutil.copytree(ROOT / "static", OUT)
     index = (OUT / "index.html").read_text(encoding="utf-8")
     index = index.replace('<script src="app.js" defer></script>',
-                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json"; window.STATIC_SCHOOL_URL = "school.json"; window.STATIC_GRADE_URL = "grade.json"; window.STATIC_IPJU_URL = "ipju.json"; window.STATIC_RECENT_URL = "recent.json"; window.STATIC_UNSOLD_URL = "unsold.json";</script>\n'
+                          '<script>window.STATIC_DATA_URL = "data.json"; window.STATIC_KB_URL = "kb.json"; window.STATIC_MOLIT_URL = "molit.json"; window.STATIC_PERMITS_URL = "permits.json"; window.STATIC_SCHOOL_URL = "school.json"; window.STATIC_GRADE_URL = "grade.json"; window.STATIC_IPJU_URL = "ipju.json"; window.STATIC_RECENT_URL = "recent.json"; window.STATIC_UNSOLD_URL = "unsold.json"; window.STATIC_GEO_URL = "https://unsold-map.awh9404.workers.dev/";</script>\n'
                           '<script src="app.js" defer></script>', 1)
     (OUT / "index.html").write_text(index, encoding="utf-8")
     (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
@@ -188,6 +189,16 @@ def main() -> int:
         else:
             prev_un = unsold.load_cache()
         ust = unsold.fetch(prev_un, kst)
+        # 지도: 단지마다 물어볼 주소만 적어 둔다 (좌표 아님). 실제로 묻는 것은 worker/unsold-map.js. 실패해도 목록은 그대로.
+        try:
+            key = applyhome.get_key()
+            if key and kst:   # K-apt의 지금 주소: 새 단지만 묻고, 처음엔 여러 번에 나눠 채운다
+                print(f"미분양 지도용 주소: 새로 물음 {unsold.add_addresses(ust, kst, key, 150, (ah or {}).get('rows') or [])}곳")
+            (OUT / "unsold_geo").mkdir(exist_ok=True)
+            for name, body in vworld.plans(ust).items():
+                (OUT / "unsold_geo" / name).write_text(json.dumps(body, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        except Exception as e:  # noqa: BLE001
+            print(f"[미분양 지도 실패] {type(e).__name__}. 목록은 그대로 올립니다.")
         (OUT / "unsold.json").write_text(json.dumps(ust, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         print(f"미분양 단지: {len(ust['sido'])}곳" + (f", 못 받음 {list(ust['errors'])}" if ust["errors"] else ""))
     except Exception as e:  # noqa: BLE001

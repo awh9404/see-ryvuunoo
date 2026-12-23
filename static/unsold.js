@@ -22,6 +22,7 @@ async function unsLoad() {
     const d = await r.json();
     if (!d || !d.sido) throw new Error("자료 모양이 다릅니다");
     for (const [k, sd] of Object.entries(d.sido)) sd.items.forEach((it, i) => { it._id = `${k}-${i}`; });
+    if (window.STATIC_GEO_URL) d.map = true;   // 공개 사이트: 지도 위치는 Cloudflare의 작은 서버가 찾아 준다
     UNS.data = d;
     // 로컬: 처음엔 뒤에서 받는 중이라 비어 있을 수 있다 → 20초 뒤 한 번 더
     if (!Object.keys(d.sido).length && !window.STATIC_UNSOLD_URL) setTimeout(() => { UNS.data = null; unsLoad(); }, 20000);
@@ -154,7 +155,7 @@ function unsRender(key) {
     `단지 이름이 파일에 없으면 같은 동의 K-apt 단지 중 입주 시기·세대수가 맞는 것을 붙였고, 이름 옆에 '추정'이라고 적었습니다.</p>`;
   const list = body.querySelector(".uns-list");
   if (list && keep) list.scrollTop = keep;
-  if (UNS.data.map && sd.items.some((x) => x.addr || x.dong)) umapShow(sc.sido, sd.items, items, `${key}|${UNS.filter}`);   // 지도 (unsoldmap.js, 내 컴퓨터에서만)
+  if (UNS.data.map && sd.items.some((x) => x.addr || x.dong)) umapShow(sc.sido, sd.items, items, `${key}|${UNS.filter}`);   // 지도 (unsoldmap.js)
 }
 
 // 시·군·구 이름 → 국토부 통계 지역 키 (realestate.js가 KB 지역 키로 맞춰 둔 것 중에서)

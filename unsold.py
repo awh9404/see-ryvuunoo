@@ -558,12 +558,12 @@ def notice_address(it: dict, rows: list[dict]) -> str:
     return hit[0][1] if hit and (not hit[0][0] or len({a for _, a in hit}) == 1) else ""
 
 
-def add_addresses(state: dict, kapt_state: dict, key: str, limit: int = 600) -> int:
+def add_addresses(state: dict, kapt_state: dict, key: str, limit: int = 600, notices: list | None = None) -> int:
     """지도용: K-apt에 있는 단지는 지금 주소(도로명·지번)를 붙인다. 재개발로 시·도청 파일의 옛 지번이 없어진 단지가 많다.
     받은 주소는 kapt_addr에 모아 두고 새 단지만 다시 묻는다. 새로 물은 수를 돌려준다."""
     import kapt
     import applyhome
-    notices = (applyhome.load_cache() or {}).get("rows") or []
+    notices = (applyhome.load_cache() or {}).get("rows") or [] if notices is None else notices
     known = state.setdefault("kapt_addr", {})
     want: dict[str, list] = {}
     for d in state["sido"].values():
