@@ -132,16 +132,24 @@ def _git(*args: str, data: bytes | None = None) -> str:
     return r.stdout.decode("utf-8").strip()
 
 
-def push(pts: list[tuple[str, float]]) -> str:
-    """bank_bond.json 하나만 든 커밋을 만들어 bond-data 브랜치에 덮어 올린다.
+def push_file(branch: str, name: str, data: dict, message: str) -> str:
+    """파일 하나만 든 커밋을 만들어 그 브랜치에 덮어 올린다 (unsold.py도 같이 쓴다).
     지금 작업 중인 파일·브랜치는 건드리지 않는다 (git 내부 명령만 씀)."""
-    body = json.dumps({"fetched_at": time.time(), "points": [list(p) for p in pts]},
-                      ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     blob = _git("hash-object", "-w", "--stdin", data=body)
-    tree = _git("mktree", data=f"100644 blob {blob}\t{FILE}\n".encode())
-    commit = _git("commit-tree", tree, "-m", f"은행채 5년 금리 ({pts[-1][0]}까지)")
-    _git("push", "-f", "origin", f"{commit}:refs/heads/{BRANCH}")
+    tree = _git("mktree", data=f"100644 blob {blob}\t{name}\n".encode())
+    commit = _git("commit-tree", tree, "-m", message)
+    try:
+        _git("push", "-f", "origin", f"{commit}:refs/heads/{branch}")
+    except RuntimeError:
+        # 창 없이 돌 때 올라갔는데도 실패로 끝난 적이 있다 (2026-12-22 19:30) → 깃허브에 가 보고 판단
+        if not _git("ls-remote", "origin", f"refs/heads/{branch}").startswith(commit):
+            raise
     return commit
+
+
+def push(pts: list[tuple[str, float]]) -> str:
+    return push_file(BRANCH, FILE, {"fetched_at": time.time(), "points": [list(p) for p in pts]}, f"은행채 5년 금리 ({pts[-1][0]}까지)")
 
 
 def main(argv: list[str]) -> None:

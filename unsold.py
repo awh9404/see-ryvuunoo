@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
+import sys
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -841,6 +843,44 @@ def fetch_one(sido: str, kidx: dict | None = None) -> dict:
     return d
 
 
+# ---------------------------------------------------------------- 내 PC가 받아 올린 것 (unsold-data 브랜치)
+# 깃허브(해외) 서버에서는 이 세 곳이 매번 시간 초과 (2026-12-22~23 세 번 연속, 내 PC에서는 1~3초) → 은행채처럼 내 PC가 대신 받는다
+VIA_PC = ("경기", "부산", "대구")
+BRANCH, FILE = "unsold-data", "unsold_pc.json"
+MIRROR_URL = f"https://raw.githubusercontent.com/awh9404/see-ryvuunoo/{BRANCH}/{FILE}"
+
+
+def fetch_mirror() -> dict:
+    """{'경기': {...}, ...} 내 PC가 올린 세 곳의 목록."""
+    req = urllib.request.Request(MIRROR_URL, headers={"User-Agent": UA, "Cache-Control": "no-cache"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            d = json.loads(r.read().decode("utf-8")).get("sido")
+    except Exception as e:  # noqa: BLE001
+        raise SourceError(f"내 PC가 올린 미분양 파일을 못 읽음: {net_reason(e)}") from None
+    if not isinstance(d, dict):
+        raise SourceError("내 PC가 올린 미분양 파일의 모양이 이상함")
+    return d
+
+
+def main(argv: list[str]) -> None:
+    """python unsold.py --push → 세 곳을 받아 unsold-data 브랜치에 올림 (예약 작업 kofia_daily.pyw가 부름)"""
+    import kapt
+    import kofia
+    try:
+        old = fetch_mirror()
+    except SourceError:   # 처음이거나 잠깐 못 읽음: 이 PC에 저장된 것으로
+        old = {k: v for k, v in ((load_cache() or {}).get("sido") or {}).items() if k in VIA_PC}
+    st = fetch({"version": VERSION, "sido": old}, kapt.load_cache(), list(VIA_PC))
+    for k in VIA_PC:
+        d = st["sido"].get(k)
+        print(f"미분양 {k}: " + (f"{d['month']} {len(d['items'])}곳" if d else "없음") + (f" (이번엔 실패: {st['errors'][k]})" if k in st["errors"] else ""), flush=True)
+    if "--push" in argv and st["sido"]:
+        keep = {k: {**d, "items": [{x: y for x, y in it.items() if x not in ("now", "pub")} for it in d["items"]]} for k, d in st["sido"].items()}
+        c = kofia.push_file(BRANCH, FILE, {"fetched_at": time.time(), "sido": keep}, "미분양 단지 목록 (경기·부산·대구)")
+        print(f"unsold-data 브랜치에 올림: {c[:7]}", flush=True)
+
+
 def fetch(prev: dict | None = None, kapt_state: dict | None = None, only: list[str] | None = None) -> dict:
     """모든 시·도. 못 받은 곳은 지난번 것을 그대로 두고 error에 이유를 적는다."""
     prev = prev if (prev or {}).get("version") in (2, VERSION) else {}   # 2번 목록도 모양이 같아, 이번에 못 받은 곳에 쓴다
@@ -850,8 +890,19 @@ def fetch(prev: dict | None = None, kapt_state: dict | None = None, only: list[s
     # 여러 시·도를 동시에 받는다 (한 곳이 막혀 오래 기다려도 전체가 늦어지지 않게)
     from concurrent.futures import ThreadPoolExecutor
 
+    mirror = {}
+    if os.environ.get("GITHUB_ACTIONS"):
+        try:
+            mirror = fetch_mirror()
+        except SourceError as e:
+            print(e)
+
     def one(sido):
         try:
+            if sido in VIA_PC and os.environ.get("GITHUB_ACTIONS"):   # 직접 접속은 시간만 버린다
+                if sido not in mirror:
+                    raise SourceError("내 PC가 올린 목록을 읽지 못함")
+                return sido, mirror[sido], None
             return sido, fetch_one(sido, kidx), None
         except SourceError as e:
             return sido, None, str(e)
@@ -919,3 +970,7 @@ def output(state: dict | None) -> dict:
                                                     "movein", "done", "areas")} for it in d.get("items", [])]}
     return {"sido": sido, "errors": state.get("errors") or {}, "not_yet": state.get("not_yet") or NOT_YET,
             "checked_at": state.get("checked_at")}
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

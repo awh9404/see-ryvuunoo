@@ -235,6 +235,50 @@ class NewSidoTest(unittest.TestCase):
 _INT = unsold._int
 
 
+class ViaPcTest(unittest.TestCase):
+    """깃허브에서 접속이 안 되는 세 곳은 내 PC가 올린 파일로."""
+
+    def test_github_reads_only_my_pc_file(self):
+        got = {"경기": {"month": "2026-10", "items": [{"name": "가"}]}, "부산": {"month": "2026-10", "items": []}}
+        with mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}), mock.patch.object(unsold, "fetch_mirror", return_value=got), \
+                mock.patch.object(unsold, "fetch_one", side_effect=AssertionError("직접 접속하면 안 됨")):
+            st = unsold.fetch({"version": unsold.VERSION, "sido": {"대구": {"month": "2026-09", "items": [1]}}}, None, list(unsold.VIA_PC))
+        self.assertEqual(st["sido"]["경기"], got["경기"])
+        self.assertEqual(st["sido"]["대구"]["month"], "2026-09")   # 파일에 없으면 지난번 것
+        self.assertEqual(list(st["errors"]), ["대구"])
+
+    def test_push_keeps_old_when_one_fails(self):
+        import kofia
+        old = {k: {"month": "2026-09", "items": []} for k in unsold.VIA_PC}
+
+        def one(sido, _kidx):
+            if sido == "대구":
+                raise unsold.SourceError("점검 중")
+            return {"month": "2026-10", "items": [{"name": "가", "now": ["주소"]}]}
+        with mock.patch.dict("os.environ", {"GITHUB_ACTIONS": ""}), mock.patch.object(unsold, "fetch_mirror", return_value=old), \
+                mock.patch.object(unsold, "fetch_one", side_effect=one), mock.patch("kapt.load_cache", return_value=None), \
+                mock.patch.object(kofia, "push_file", return_value="abcdefg123") as p, mock.patch("builtins.print"):
+            unsold.main(["--push"])
+        branch, name, data, _ = p.call_args[0]
+        self.assertEqual((branch, name), ("unsold-data", "unsold_pc.json"))
+        self.assertEqual({k: d["month"] for k, d in data["sido"].items()}, {"경기": "2026-10", "부산": "2026-10", "대구": "2026-09"})
+        self.assertEqual(data["sido"]["경기"]["items"], [{"name": "가"}])
+
+    def test_push_that_really_arrived_is_not_a_failure(self):
+        import kofia
+
+        def git(*a, data=None):
+            if a[0] == "push":
+                raise RuntimeError("git push 실패: ")
+            return {"commit-tree": "c0ffee", "ls-remote": arrived}.get(a[0], "x")
+        with mock.patch.object(kofia, "_git", side_effect=git):
+            arrived = "c0ffee\trefs/heads/b"
+            self.assertEqual(kofia.push_file("b", "f", {}, "m"), "c0ffee")
+            arrived = "0000\trefs/heads/b"
+            with self.assertRaises(RuntimeError):
+                kofia.push_file("b", "f", {}, "m")
+
+
 class XlsTest(unittest.TestCase):
     def test_not_xls(self):
         import xls
