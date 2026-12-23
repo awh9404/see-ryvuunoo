@@ -21,6 +21,7 @@ import molit
 import permits
 import recent
 import school
+import stale
 import unsold
 import vworld
 import stock
@@ -43,6 +44,24 @@ def load_config() -> dict:
     except ValueError as e:
         print(f"[경고] config.json 형식 오류: {e}", file=sys.stderr)
         return {}
+
+
+_stale_memo: dict = {}
+
+
+def stale_errors() -> list[dict]:
+    """멈춘 자료 경고. 파일이 커서 바뀐 때만 다시 읽는다. 아직 한 번도 안 받은 자료는 뒤에서 받는 중이라 경고하지 않는다."""
+    mods = {"molit": molit, "permits": permits, "kapt": kapt, "grade": grade, "school": school, "unsold": unsold, "kb": kb}
+    tag = tuple(m.CACHE.stat().st_mtime if m.CACHE.exists() else 0 for m in mods.values())
+    if _stale_memo.get("tag") != tag:
+        try:
+            found = stale.check({k: m.load_cache() for k, m in mods.items()}, local=True)
+        except Exception:  # noqa: BLE001 — 경고를 못 만들어도 화면은 그대로
+            traceback.print_exc()
+            found = []
+        missing = {f"stale_{k}" for k, m in mods.items() if not m.CACHE.exists()}
+        _stale_memo.update(tag=tag, errors=[e for e in found if e["id"] not in missing])
+    return _stale_memo["errors"]
 
 
 _grade_memo: dict = {}
@@ -77,6 +96,7 @@ class Handler(BaseHTTPRequestHandler):
             force = parse_qs(url.query).get("refresh") == ["1"]
             try:
                 data = dataset.get(load_config(), force=force)
+                data["errors"] = [*data["errors"], *stale_errors()]
                 self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"),
                            "application/json; charset=utf-8")
             except Exception:  # noqa: BLE001

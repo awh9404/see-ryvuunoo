@@ -833,6 +833,9 @@ function renderStatus() {
   badge.textContent = d.mode === "sample" ? "샘플 데이터" : "일부 샘플 데이터";
   badge.title = "API 키를 config.json에 넣으면 실제 데이터로 바뀝니다.";
   const box = $("#errors");
+  const warn = $("#warn");   // 문제가 있을 때만 맨 위에 보이는 표시. 누르면 맨 아래 경고로
+  warn.hidden = !d.errors.length;
+  warn.textContent = `⚠ 확인 필요 ${d.errors.length}건`;
   if (d.errors.length) {
     box.hidden = false;
     box.innerHTML = "<strong>받아오지 못한 지표</strong> (이전 값 또는 샘플을 표시 중)<ul>" +
@@ -937,6 +940,7 @@ document.addEventListener("DOMContentLoaded", () => {
   seg("#mort-range", "mortYears", "y", renderMortgage, Number);
   if (window.STATIC_DATA_URL) $("#refresh").hidden = true;  // 정적 사이트는 매일 자동으로 새로 만들어짐
   $("#refresh").addEventListener("click", () => load(true));
+  $("#warn").addEventListener("click", () => $("#errors").scrollIntoView({ block: "center" }));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => state.data && renderAll());
   load();
   setInterval(() => load(), 60 * 60 * 1000); // 1시간마다 (서버 캐시가 오래됐을 때만 실제로 새로 받음)

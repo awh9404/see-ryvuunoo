@@ -209,6 +209,7 @@ def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: flo
             state["list_at"] = today.isoformat()
             log(f"단지 목록 {len(codes):,}개")
         elif not state.get("codes"):
+            state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
             if save:
                 save(state)
             return state                 # 받은 목록이 아예 없으면 오늘은 할 일이 없다
@@ -245,6 +246,7 @@ def update(key: str, state: dict | None, max_calls: int = 20000, deadline_s: flo
             save(state)
             log(f"진행 {len(state['info']):,} / {len(state['codes']):,}")
         time.sleep(GAP_S)
+    state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")   # 작업이 돈 시각 (멈췄는지는 stale.py가 본다)
     if save:
         save(state)
     return state

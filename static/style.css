@@ -66,6 +66,7 @@ button, select { font: inherit; color: inherit; }
   background: color-mix(in srgb, var(--accent3) 18%, transparent); color: var(--accent3);
   font-weight: 600; font-size: .78rem; padding: 3px 10px; border-radius: 999px;
 }
+.badge.warn { border: 0; font-family: inherit; background: color-mix(in srgb, var(--up) 18%, transparent); color: var(--up); cursor: pointer; }
 #refresh {
   border: 0; background: var(--surface); box-shadow: var(--shadow); border-radius: 999px;
   padding: 6px 14px; cursor: pointer;

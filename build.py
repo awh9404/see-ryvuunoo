@@ -24,6 +24,7 @@ import permits
 import portal
 import recent
 import school
+import stale
 import stock
 import unsold
 
@@ -123,7 +124,7 @@ def main() -> int:
     else:
         print("세움터 인허가 자료가 아직 없습니다 (permits.yml이 받는 중)")
 
-    sst = ust = None   # 아래에서 실패해도 최근 통계 기록은 남기게
+    sst = ust = gst = None   # 아래에서 실패해도 최근 통계 기록은 남기게
     # 학군(학교·학년별·학원): 받기는 school.yml(매주)이 맡고, 여기서는 화면용으로만 바꾼다.
     # 학군 쪽이 실패해도(예: 손으로 고친 snu_med.csv) 다른 탭 배포는 막지 않는다 (school.json만 빠짐).
     try:
@@ -203,6 +204,15 @@ def main() -> int:
             print("급지표 자료가 아직 없습니다 (grade.yml이 받는 중)")
     except Exception as e:  # noqa: BLE001
         print(f"[급지 실패] {type(e).__name__}. 다른 탭은 그대로 배포합니다.")
+    # 조용히 멈춘 자료가 있으면 화면 아래 경고 칸에 같이 띄운다 (data.json의 errors). 실패해도 배포는 그대로.
+    try:
+        late = stale.check({"molit": st, "permits": pst, "kapt": kst, "grade": gst, "school": sst, "unsold": ust, "kb": kb_out})
+        for e in late:
+            print(f"[멈춤 확인] {e['name']}: {e['message']}")
+        out["errors"].extend(late)
+        (OUT / "data.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        print(f"[멈춤 확인 실패] {type(e).__name__}: {e}. 화면은 그대로 배포합니다.")
     # 최근 통계: 지난번 사이트의 recent.json과 기준월을 비교해 '새 자료 받은 시각'을 기록한다. 실패해도 배포는 그대로.
     try:
         prev_recent = None
