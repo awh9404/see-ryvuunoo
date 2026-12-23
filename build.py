@@ -193,7 +193,7 @@ def main() -> int:
         try:
             key = applyhome.get_key()
             if key and kst:   # K-apt의 지금 주소: 새 단지만 묻고, 처음엔 여러 번에 나눠 채운다
-                print(f"미분양 지도용 주소: 새로 물음 {unsold.add_addresses(ust, kst, key, 150, (ah or {}).get('rows') or [])}곳")
+                print(f"미분양 지도용 주소: 새로 물음 {unsold.add_addresses(ust, kst, key, 150, (ah or {}).get('rows') or [], 120)}곳")
             (OUT / "unsold_geo").mkdir(exist_ok=True)
             for name, body in vworld.plans(ust).items():
                 (OUT / "unsold_geo" / name).write_text(json.dumps(body, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
