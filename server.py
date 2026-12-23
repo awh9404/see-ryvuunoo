@@ -163,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
             # 미분양 단지: 시·도청 파일을 하루 한 번 뒤에서 다시 본다 (처음엔 받을 때까지 빈 목록)
             unsold.refresh_in_background(24, kapt.load_cache(), str(load_config().get("datagokr_trade_key") or "") if vworld_key() else "")
             data = unsold.output(unsold.load_cache())
-            data["map"] = bool(vworld_key())   # 내 컴퓨터 지도는 브이월드 키가 있을 때만 (공개 사이트는 worker/unsold-map.js)
+            data["map"] = bool(vworld_key())   # 지도는 브이월드 키가 있는 내 컴퓨터에서만
             self._send(200, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
                        "application/json; charset=utf-8")
             return

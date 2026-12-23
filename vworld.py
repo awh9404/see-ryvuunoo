@@ -1,7 +1,6 @@
 """브이월드(국토교통부) 지도: 미분양 단지 주소 → 위치.
 
-- 내 컴퓨터(로컬 서버)에서는 여기서 바로 묻는다. 키는 config.json의 vworld_api_key에만 있고 브라우저로 내보내지 않는다.
-- 공개 사이트에서는 Cloudflare의 작은 서버(worker/unsold-map.js)가 plans()에 적힌 대로 묻는다. 키는 그 서버의 비밀 칸에만 있다.
+- 내 컴퓨터(로컬 서버)에서만 쓴다. 키는 config.json의 vworld_api_key에만 있고 브라우저로 내보내지 않는다.
 - 브이월드 약관: 지오코딩 결과는 실시간으로만 쓰고 저장하지 않는다 → 파일로 남기지 않는다 (하루 4만 건까지 무료).
 """
 from __future__ import annotations
@@ -199,40 +198,6 @@ def locate(sido: str, it: dict, key: str) -> dict | None:
             if p and str(x.get("id") or "").startswith(it.get("sgg_code") or "-") and u in (x.get("title") or "").split():
                 return {"lat": p[0], "lng": p[1], "by": "dong"}
     return None
-
-
-def plan(sido: str, it: dict) -> dict:
-    """locate가 물어볼 것을 미리 적은 목록: 공개 사이트에서는 worker/unsold-map.js가 이대로 묻는다 (좌표는 들어 있지 않다).
-    a=주소들, n=단지 이름들, u=동 이름들, s=시군구, c=시군구 코드, near=옆 번지 찾기. locate를 고치면 여기와 worker도 같이 고친다."""
-    own = queries(sido, it)
-    now = [q for t in it.get("now") or [] for q in queries(sido, {"sgg": it.get("sgg"), "addr": re.sub(r"(\d)-(?=\s|$)", r"\1", t)})]
-    lot_first = it.get("name_src") == "kapt" or any(q[0] == "PARCEL" and q in own for q in now)
-    pub = queries(sido, {"sgg": it.get("sgg"), "addr": it.get("pub") or ""})
-    units = [u for _, a in own + [q for q in pub if q[0] == "PARCEL"] for u in a.split()[-2:-1]] + (it.get("dong") or "").split()
-    near = []
-    for qs in (own, pub):
-        a = next((a for t, a in qs if t == "PARCEL"), "")
-        m = re.search(r"(\S+) (산?)(\d+)(?:-(\d+))?$", a)
-        if not m:
-            continue
-        bon, bu, bjd = int(m[3]), int(m[4] or 0), str(it.get("bjd") or "")
-        if len(bjd) == 10 and not m[1].endswith("리"):
-            near.append({"pnu": [[f"{bjd}{'2' if m[2] else '1'}{b:04d}", bu if b == bon else 0]
-                                 for b in (bon, bon - 1, bon + 1, bon - 2, bon + 2) if b > 0]})
-        else:
-            near.append({"addr": [f"{a[:m.start(2)]}{m[2]}{lot}" for lot in dict.fromkeys(
-                (f"{bon}", f"{bon}-1", f"{bon}-2", f"{bon - 1}", f"{bon + 1}", f"{bon - 2}", f"{bon + 2}")) if not lot.startswith(("0", "-"))]})
-    return {"a": [list(q) for q in dict.fromkeys((own + now if lot_first else now + own) + pub)], "n": _name_forms(it.get("name") or ""),
-            "u": list(dict.fromkeys(x for x in units if re.search(r"(동|리|가|읍|면)$", x))),
-            "s": (it.get("sgg") or "").split(), "c": it.get("sgg_code") or "", "near": near}
-
-
-def plans(state: dict) -> dict:
-    """사이트에 올리는 시·도별 파일 {파일 이름: 내용}. plans는 단지 목록과 같은 순서, stamp가 목록과 다르면 worker가 답하지 않는다.
-    파일 이름은 시·도 이름의 UTF-8 16진수 (worker의 무료 계산 시간이 짧아 작게 나눈다)."""
-    return {k.encode().hex() + ".json": {"stamp": state.get("checked_at"), "not_site": _NOT_SITE.pattern, "alias": ALIAS.get(k, [SIDO_FULL.get(k, k)]),
-                                         "plans": [None if it.get("group") and not it.get("dong") else plan(k, it) for it in d["items"]]}
-            for k, d in state["sido"].items()}
 
 
 def locate_all(sido: str, items: list[dict], key: str) -> dict:

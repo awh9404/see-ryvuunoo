@@ -128,48 +128,5 @@ class NameFixTest(unittest.TestCase):
         self.assertEqual(unsold.locate("강원", "원주시", "송정동", "송정동 1048 (강릉 우미 린)")[1], "강릉시")
 
 
-class PlanTest(unittest.TestCase):
-    """공개 사이트용: 물어볼 것을 적은 목록이 locate가 실제로 묻는 것과 같은지."""
-    ITEMS = [
-        {"sgg": "중구", "sgg_code": "27110", "bjd": "2711010100", "dong": "동인동1가", "addr": "동인동1가 211번지 일원", "name": "힐스테이트 동인"},
-        {"sgg": "양산시", "sgg_code": "48330", "bjd": "", "dong": "물금읍 범어리", "addr": "물금읍 범어리 산 135-2", "name": "양산 더 포레스트 2차"},
-        {"sgg": "남구", "sgg_code": "27200", "bjd": "2720010700", "dong": "대명동", "addr": "대명동 2-1", "name": "가나다라", "name_src": "kapt",
-         "now": ["대구광역시 남구 대명로 11", "대구광역시 남구 대명동 3-"], "pub": "대구광역시 남구 대명동 9-4 일원"},
-        {"sgg": "성남시 분당구", "sgg_code": "41135", "bjd": "", "dong": "정자동", "addr": "", "name": ""},
-    ]
-
-    def test_same_questions_as_locate(self):
-        for it in self.ITEMS:
-            asked = []
-
-            def fake(url, **kw):
-                kw.pop("key")
-                asked.append((kw.get("type"), kw.get("address") or kw.get("query") or kw.get("attrFilter")))
-                return {"status": "NOT_FOUND"}
-            with mock.patch.object(vworld, "_json", side_effect=fake):
-                self.assertIsNone(vworld.locate("대구", it, "KEY"))
-            p = vworld.plan("대구", it)
-            want = [tuple(a) for a in p["a"]] + [("place", n) for n in p["n"]]
-            for near in p["near"]:
-                want += [(None, f"pnu:like:{x}") for x, _ in near.get("pnu", [])] + [("PARCEL", a) for a in near.get("addr", [])]
-            want += [("district", f"{' '.join(p['s'])} {u}") for u in p["u"]]
-            self.assertEqual(list(dict.fromkeys(asked)), list(dict.fromkeys(want)), it["name"])
-
-    def test_plans_file(self):
-        hidden = {"sgg": "중구", "group": True, "dong": ""}
-        got = vworld.plans({"checked_at": 1766.5, "sido": {"대구": {"items": [hidden, self.ITEMS[0]]}, "광주": {"items": []}}})
-        self.assertEqual(set(got), {"대구".encode().hex() + ".json", "광주".encode().hex() + ".json"})
-        d = got["대구".encode().hex() + ".json"]
-        self.assertEqual((d["stamp"], d["plans"][0], len(d["plans"])), (1766.5, None, 2))
-        self.assertNotIn("lat", json.dumps(got))
-        self.assertIn("전남광주", got["광주".encode().hex() + ".json"]["alias"])
-
-    def test_worker_has_no_key(self):
-        from pathlib import Path
-        js = (Path(vworld.__file__).parent / "worker" / "unsold-map.js").read_text(encoding="utf-8")
-        self.assertIn("env.VWORLD_KEY", js)
-        self.assertNotRegex(js, r"[0-9A-F]{8}-[0-9A-F]{4}-")
-
-
 if __name__ == "__main__":
     unittest.main()

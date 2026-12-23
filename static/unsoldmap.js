@@ -1,8 +1,7 @@
 "use strict";
-/* 부동산 > 미분양 지도.
+/* 부동산 > 미분양 지도. 내 컴퓨터(로컬 서버)에서만 나온다.
    - 바탕 지도: OpenStreetMap 자료(OpenFreeMap)를 MapLibre로 직접 그린다 → 확대·이동이 부드럽고 글자가 또렷하다. 색은 umapStyle에서 정한다.
-   - 단지 위치: 열 때마다 서버가 브이월드(국토교통부)에 물어본다. 내 컴퓨터에서는 로컬 서버가, 공개 사이트에서는 Cloudflare의
-     작은 서버(worker/unsold-map.js)가 묻는다. 키는 서버에만 있고 좌표는 저장하지 않는다(약관).
+   - 단지 위치: 열 때마다 서버가 브이월드(국토교통부)에 물어본다. 키는 서버에만 있고 좌표는 저장하지 않는다(약관).
    - 겹치는 단지는 동그라미로 묶고, 가까이 가면 풀리면서 이름이 나온다. 누르면 지도 아래쪽에 상세 카드가 뜬다.
    unsold.js의 unsId, unsName, unsEst, unsDetail, unsN과 realestate.js의 esc를 함께 쓴다. */
 
@@ -144,34 +143,6 @@ function umapMake() {
   new ResizeObserver(() => { if (UMAP.pend && box.clientWidth) { map.resize(); umapFit(false); } }).observe(box);
 }
 
-// 단지 위치 묻기 → { points: [위치|null…], error }. 공개 사이트는 한 번에 물을 수 있는 수가 정해져 있어 다섯 곳씩 나눠 네 줄로 묻는다
-async function umapWhere(sido, all, tell, alive) {
-  if (!window.STATIC_GEO_URL) return (await fetch(`/api/unsold-geo?sido=${encodeURIComponent(sido)}`)).json();
-  const points = all.map(() => null), ask = [], line = [];
-  all.forEach((it, i) => { if (!it.group || it.dong) ask.push(i); });   // 비공개라 동도 모르는 곳은 묻지 않는다 (vworld.py plans와 같은 조건)
-  for (let i = 0; i < ask.length; i += 5) line.push(ask.slice(i, i + 5));
-  let error = "", done = 0;
-  await Promise.all([0, 1, 2, 3].map(async () => {
-    while (line.length && alive()) {
-      const some = line.shift();
-      let d = null;
-      for (let t = 0; t < 2 && !d; t++) {   // 연결이 잠깐 끊기면 한 번 더
-        try {
-          d = await (await fetch(`${window.STATIC_GEO_URL}?sido=${encodeURIComponent(sido)}&i=${some}&v=${UNS.data.checked_at}`)).json();
-        } catch (e) { /* 아래에서 */ }
-      }
-      if (!d) { error = "지도 서버에 연결하지 못했습니다"; continue; }
-      if (!d.points) { error = d.error || "지도 서버 오류"; line.length = 0; return; }   // 목록이 바뀜, 키 없음 등: 더 물어도 같다
-      for (const [i, p] of Object.entries(d.points)) { points[i] = p; done++; }
-      for (const i of d.again || []) line.push([i]);
-      if (d.error) error = d.error;
-      tell(Math.round(done / ask.length * 100));
-    }
-  }));
-  if (error && !points.some(Boolean)) throw new Error(error);
-  return { points, error };
-}
-
 // all: 시·도 전체 단지(서버가 준 위치와 같은 순서), items: 지금 목록에 보이는 단지
 async function umapShow(sido, all, items, view) {
   const box = document.getElementById("uns-map-box"), note = document.getElementById("uns-map-note");
@@ -188,7 +159,7 @@ async function umapShow(sido, all, items, view) {
       note.textContent = "단지 위치를 찾는 중…";
       const c = UMAP_SIDO[sido];
       if (c) UMAP.map.easeTo({ center: [c[1], c[0]], zoom: c[2], duration: 900, essential: true });
-      const d = await umapWhere(sido, all, (n) => { if (seq === UMAP.seq) note.textContent = `단지 위치를 찾는 중… ${n}%`; }, () => seq === UMAP.seq);
+      const d = await (await fetch(`/api/unsold-geo?sido=${encodeURIComponent(sido)}`)).json();
       if (seq !== UMAP.seq) return;   // 그사이 다른 지역을 고름
       if (d.points.length !== all.length) throw new Error(d.error || "목록이 바뀌었습니다. 새로고침해 주세요");
       UMAP.points = d.points; UMAP.sido = sido;

@@ -558,13 +558,12 @@ def notice_address(it: dict, rows: list[dict]) -> str:
     return hit[0][1] if hit and (not hit[0][0] or len({a for _, a in hit}) == 1) else ""
 
 
-def add_addresses(state: dict, kapt_state: dict, key: str, limit: int = 600, notices: list | None = None, seconds: float = 0) -> int:
+def add_addresses(state: dict, kapt_state: dict, key: str, limit: int = 600) -> int:
     """지도용: K-apt에 있는 단지는 지금 주소(도로명·지번)를 붙인다. 재개발로 시·도청 파일의 옛 지번이 없어진 단지가 많다.
-    받은 주소는 kapt_addr에 모아 두고 새 단지만 다시 묻는다. 새로 물은 수를 돌려준다.
-    seconds: 이만큼 지나면 멈추고 나머지는 다음에 (깃허브에서는 K-apt가 느려 사이트 만들기가 시간 안에 못 끝날 수 있다, 2026-12-23)."""
+    받은 주소는 kapt_addr에 모아 두고 새 단지만 다시 묻는다. 새로 물은 수를 돌려준다."""
     import kapt
     import applyhome
-    notices = (applyhome.load_cache() or {}).get("rows") or [] if notices is None else notices
+    notices = (applyhome.load_cache() or {}).get("rows") or []
     known = state.setdefault("kapt_addr", {})
     want: dict[str, list] = {}
     for d in state["sido"].values():
@@ -578,8 +577,8 @@ def add_addresses(state: dict, kapt_state: dict, key: str, limit: int = 600, not
                 want.setdefault(code, []).append(it)
     ask = [c for c in want if c not in known][:limit]
 
-    fails, i, start = 0, 0, time.time()
-    while i < len(ask) and fails < 12 and not (seconds and time.time() - start > seconds):   # 1초에 여러 번 물으면 거절된다 → 하나씩 천천히, 계속 안 되면 다음에
+    fails, i = 0, 0
+    while i < len(ask) and fails < 12:   # 1초에 여러 번 물으면 거절된다 → 하나씩 천천히, 계속 안 되면 다음에
         time.sleep(kapt.GAP_S * (1 + 2 * fails))
         try:
             x = kapt._get(kapt.INFO_URL, {"kaptCode": ask[i]}, key).get("item") or {}
@@ -596,7 +595,7 @@ def add_addresses(state: dict, kapt_state: dict, key: str, limit: int = 600, not
         for it in its:
             if any(known.get(code) or []):
                 it["now"] = known[code]
-    return i
+    return len(ask)
 
 
 # ---------------------------------------------------------------- 시·도청에서 최신 파일 받기

@@ -228,24 +228,6 @@ class NewSidoTest(unittest.TestCase):
                 {"name": "자이 나루 2단지", "addr": "서울특별시 강남구 역삼동 2"}]
         self.assertEqual(unsold.notice_address(items[1], rows), "대구광역시 중구 사일동 2")
 
-    def test_addresses_stop_in_time(self):
-        """K-apt가 느려도 정한 시간이 지나면 멈추고, 못 물은 단지는 다음에 묻는다 (2026-12-23 사이트 만들기가 늦어짐)."""
-        from unittest import mock
-        import kapt
-        names = ["더샵 가온", "자이 나루", "푸르지오 다산"]
-        items = [{"name": n, "bjd": f"271101{i}100", "sgg": "중구", "addr": "1", "movein": "2024-05"} for i, n in enumerate(names, 101)]
-        info = {f"A{i}": {"name": n, "bjd": f"271101{i}100", "use": "20240401"} for i, n in enumerate(names, 101)}
-        state, now = {"sido": {"대구": {"items": items}}}, [0.0]
-
-        def slow(*_):
-            now[0] += 70
-            return {"item": {"doroJuso": "대구광역시 중구 가나로 1", "kaptAddr": ""}}
-        with mock.patch.object(kapt, "_get", slow), mock.patch.object(unsold.time, "sleep"), mock.patch.object(unsold.time, "time", lambda: now[0]):
-            self.assertEqual(unsold.add_addresses(state, {"info": info}, "KEY", 150, [], 120), 2)
-            self.assertEqual(sum("now" in x for x in items), 2)
-            self.assertEqual(unsold.add_addresses(state, {"info": info}, "KEY", 150, [], 120), 1)
-        self.assertEqual(sum("now" in x for x in items), 3)
-
     def test_kapt_name_must_fit(self):
         def it(b, total, addr=""):
             return {"name": "", "bjd": "4115010100", "movein": "2024-05", "total": total, "builder": b, "addr": addr}
