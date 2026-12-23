@@ -15,6 +15,7 @@ import urllib.request
 from pathlib import Path
 
 import applyhome
+import backup
 import dataset
 import grade
 import kapt
@@ -206,7 +207,13 @@ def main() -> int:
         print(f"[급지 실패] {type(e).__name__}. 다른 탭은 그대로 배포합니다.")
     # 조용히 멈춘 자료가 있으면 화면 아래 경고 칸에 같이 띄운다 (data.json의 errors). 실패해도 배포는 그대로.
     try:
-        late = stale.check({"molit": st, "permits": pst, "kapt": kst, "grade": gst, "school": sst, "unsold": ust, "kb": kb_out})
+        saved = None
+        if os.environ.get("GITHUB_ACTIONS"):
+            try:
+                saved = backup.days()
+            except Exception as e:  # noqa: BLE001  (잠깐 접속이 안 된 것: 백업 확인만 건너뜀)
+                print(f"[백업 확인 실패] {type(e).__name__}")
+        late = stale.check({"molit": st, "permits": pst, "kapt": kst, "grade": gst, "school": sst, "unsold": ust, "kb": kb_out, "backup": saved})
         for e in late:
             print(f"[멈춤 확인] {e['name']}: {e['message']}")
         out["errors"].extend(late)

@@ -75,6 +75,21 @@ class StaleTest(unittest.TestCase):
         self.assertEqual([e["name"] for e in got], ["미분양(경기·부산·대구)"])
         self.assertIn("컴퓨터가 꺼져", got[0]["message"])
 
+    def test_city_hall_not_received(self):
+        """자동으로 받는 다른 시·도도 7일 넘게 못 받으면 알린다. 한 번 실패는 조용히."""
+        st = good()
+        st["unsold"]["sido"]["서울"]["fetched_at"] = ago(6.5)
+        self.assertEqual(self.ids(st), [])
+        st["unsold"]["sido"]["서울"]["fetched_at"] = ago(8)
+        st["unsold"]["sido"]["전북"].update(month="2026-03", fetched_at=ago(9))   # 달도 오래됐지만 경고는 하나만
+        st["unsold"]["sido"]["경기"]["fetched_at"] = ago(8)
+        for k in ("대전", "충북", "경북", "제주"):
+            st["unsold"]["sido"][k]["fetched_at"] = ago(200)
+        got = stale.check(st, NOW)
+        self.assertEqual([e["name"] for e in got], ["미분양(경기)", "미분양(전북)", "미분양(서울)"])
+        self.assertIn("2026년 12월 15일", got[2]["message"])
+        self.assertIn("시·도청", got[2]["message"])
+
     def test_old_month(self):
         st = good()
         st["unsold"]["sido"]["서울"]["month"] = "2026-08"
@@ -88,7 +103,7 @@ class StaleTest(unittest.TestCase):
         """전북은 원래 두 달 뒤에 올리므로 넉 달까지 기다린다."""
         def jeonbuk(day):
             st = good()
-            st["unsold"]["sido"] = {"전북": {"month": "2026-09", "fetched_at": ago(0)}}
+            st["unsold"]["sido"] = {"전북": {"month": "2026-09", "fetched_at": day.timestamp()}}
             return [e["name"] for e in stale.check(st, day.timestamp()) if e["id"].startswith("stale_unsold")]
         self.assertEqual(jeonbuk(datetime(2027, 1, 28)), [])
         self.assertEqual(jeonbuk(datetime(2027, 2, 3)), ["미분양(전북)"])

@@ -1,0 +1,34 @@
+# 모아 둔 자료(거래량·인허가·입주물량·급지·학군·입주예정 파일·은행채·미분양)를 일주일에 한 번 백업한다.
+# 자료 브랜치는 받을 때마다 덮어쓰므로, 그 순간의 커밋에 backup/날짜/브랜치 태그를 붙여 최근 4번을 보관한다.
+# 되돌리기: python backup.py --restore 2026-12-28 molit-data
+name: 자료 주간 백업
+
+on:
+  schedule:
+    - cron: "7 21 * * 0"   # 매주 월요일 06:07 (한국시간) — 07:00 사이트 갱신 전에
+  workflow_dispatch:        # Actions 탭에서 수동 실행
+
+permissions:
+  contents: write           # 백업 태그 저장
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Seoul
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 백업
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          python -u backup.py
