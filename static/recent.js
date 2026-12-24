@@ -19,6 +19,7 @@
     { k: "migration", name: "인구이동", d: [25, 31], months: [1] },
     { k: "mortgage", name: "주담대·전세대출 금리", d: [25, 30] },
     { k: "survey", name: "대출행태서베이", d: [15, 28], months: [1, 4, 7, 10] },
+    { k: "credit_gap", name: "신용갭 (BIS)", d: [7, 16], months: [3, 6, 9, 12] },
     { k: "kb_month", name: "KB 월간 주택 통계", d: [28, 3] },
     { k: "unsold", name: "미분양", d: [25, 31] },
     { k: "supply", name: "인허가·착공·분양", d: [25, 31] },

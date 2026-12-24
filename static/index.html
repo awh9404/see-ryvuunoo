@@ -76,6 +76,7 @@
         <tr data-k="money"><td>M1 · M2 통화량</td><td>한국은행 「통화 및 유동성」</td><td>매월</td><td>매월 중순 (13~16일쯤) 12:00</td><td>두 달 전 자료</td></tr>
         <tr data-k="survey"><td>대출행태서베이</td><td>한국은행</td><td>분기</td><td>1·4·7·10월 셋째~넷째 주</td><td>직전 분기 + 다음 분기 전망</td></tr>
         <tr data-k="gdp"><td>실질 GDP 성장률 · 내수경기 (민간소비 · 건설투자 · 설비투자)</td><td>한국은행 「국민소득」</td><td>분기</td><td>속보 1·4·7·10월 중하순, 잠정 3·6·9·12월 초</td><td>직전 분기</td></tr>
+        <tr data-k="credit_gap"><td>신용갭 (민간신용 = 가계 + 기업)</td><td>국제결제은행 (BIS)</td><td>분기</td><td>3·6·9월 중순, 12월 초</td><td>두 분기 전 자료</td></tr>
         <tr data-k="cpi"><td>소비자물가</td><td>국가데이터처 「소비자물가동향」</td><td>매월</td><td>매월 초 (2~6일쯤) 오전 8시</td><td>전월 자료</td></tr>
         <tr data-k="kb_seoul"><td>KB 서울 아파트 매매가격지수 (장기 차트)</td><td>KB국민은행</td><td>매월</td><td>매월 말~다음 달 초</td><td>그 달 자료 (매월 중순 조사)</td></tr>
       </tbody>
@@ -279,6 +280,20 @@
     </div>
     <div class="chart-box xtall"><canvas id="chart-fx" aria-label="원/달러 환율과 외환보유액 장기 추이"></canvas></div>
     <p class="note" id="fx-note"></p>
+  </section>
+
+  <section class="panel creditgap" aria-labelledby="cg-title" hidden>
+    <div class="panel-head">
+      <h2 id="cg-title">BIS 신용갭 (민간신용 = 가계 + 기업)</h2>
+    </div>
+    <div class="chart-box xtall"><canvas id="chart-creditgap" aria-label="한국 신용갭과 신용갭 경보 기준 10"></canvas></div>
+    <div class="dd-range" id="cg-range">
+      <div class="dd-track"></div><div class="dd-sel" id="cg-sel"></div>
+      <input type="range" id="cg-from" aria-label="보는 기간 시작 분기">
+      <input type="range" id="cg-to" aria-label="보는 기간 끝 분기">
+    </div>
+    <div class="dd-range-lab"><span id="cg-from-l"></span><span id="cg-to-l"></span></div>
+    <p class="note" id="cg-note"></p>
   </section>
   </div>
   <div class="eco-pane" id="eco-us" hidden>

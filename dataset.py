@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import bis
 import calc
 import hf
 import kfb
@@ -193,7 +194,15 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "kfb_cofix", "name": "코픽스(은행연합회)", "message": msg})
-    return {"fetched_at": time.time(), "raw": raw, "bank_bond": bond_data, "cofix": cofix_data, "sample_ids": sample_ids, "errors": errors,
+    # 국제결제은행 한국 신용갭(분기, 1972~): 키 필요 없음. 실패하면 이전 값을 유지
+    gap_data = (prev or {}).get("credit_gap")
+    if keys["ecos"] or keys["fred"]:
+        try:
+            gap_data = _timed("bis.fetch_gap", bis.fetch_gap)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
+            errors.append({"id": "bis_gap", "name": "신용갭(국제결제은행)", "message": msg})
+    return {"fetched_at": time.time(), "raw": raw, "bank_bond": bond_data, "cofix": cofix_data, "credit_gap": gap_data, "sample_ids": sample_ids, "errors": errors,
             "kosis": kosis_data, "hf": hf_data, "conv": conv_data,
             "supply": supply_data, "supply_size": size_data, "population": pop_data, "hh_loan": loan_data, "migration": mig_data,
             "policy_news": news}
@@ -256,6 +265,7 @@ def _meta(sid: str) -> dict:
 # 마지막 자료가 이만큼(일) 지나면 출처가 조용히 멈춘 것으로 보고 화면에 알린다 (사용자 요청 2026-12-22:
 # 참고하던 사이트의 금·은·구리가 멈춘 채 방치된 것을 보고). 제때 나오는 자료의 가장 늦은 간격보다 넉넉히 잡았다.
 STOP_DAYS = {"D": 21, "W": 28, "M": 150, "Q": 290}
+STOP_LATE = {"kr_credit_gap": 385}   # 신용갭은 두 분기 전 자료가 나온다: 다음 발표 직전에 350일쯤 (2026년 2분기 → 다음 발표 2027-03-15)
 
 
 def stopped(series: dict, realestate: dict, today: date) -> list[dict]:
@@ -267,7 +277,7 @@ def stopped(series: dict, realestate: dict, today: date) -> list[dict]:
             last[k] = (r["meta"]["name"], r["meta"].get("freq", "M"), max(e for e in ends if e) + "-01")
     out = []
     for k, (name, freq, day) in last.items():
-        if (today - date.fromisoformat(day)).days > STOP_DAYS.get(freq, 10 ** 6):
+        if (today - date.fromisoformat(day)).days > STOP_LATE.get(k, STOP_DAYS.get(freq, 10 ** 6)):
             out.append({"id": f"stopped_{k}", "name": name,
                         "message": f"{day[:7].replace('-', '.')} 뒤로 새 자료가 안 나옵니다. 출처가 멈췄거나 바뀌었는지 확인이 필요합니다"})
     return out
@@ -300,6 +310,9 @@ def build(cache: dict, today: date | None = None) -> dict:
     if cache.get("cofix"):
         put("kr_cofix", [tuple(p) for p in cache["cofix"]],
             {"name": "코픽스(신규취급액 기준)", "unit": "%", "freq": "M", "source": "은행연합회 소비자포털"}, [])
+    if cache.get("credit_gap"):
+        put("kr_credit_gap", [tuple(p) for p in cache["credit_gap"]],
+            {"name": "신용갭(민간신용/GDP)", "unit": "%p", "freq": "Q", "source": "국제결제은행(BIS)"}, [])
 
     base_m = calc.monthly_average_step(raw["kr_base_rate_long"])
     put("kr_base_rate_m", base_m, {**_meta("kr_base_rate"), "name": "기준금리(월평균)", "freq": "M"},

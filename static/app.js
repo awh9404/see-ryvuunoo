@@ -786,6 +786,34 @@ function renderSurvey() {
   draw("chart-survey", { data: { datasets: sets }, options: withEvents(opts), plugins: [eventLines] });
 }
 
+/* ── BIS 신용갭: 민간신용/GDP 비율 − 장기 추세 (사용자 참고 사진과 같은 자료, 2026-12-24) ── */
+const GAP_ALERT = 10;
+function renderCreditGap() {
+  const s = S("kr_credit_gap");
+  $(".panel.creditgap").hidden = !s;
+  if (!s) return;
+  const qName = (d) => `${d.slice(0, 4)}년 ${Math.floor((+d.slice(5, 7) - 1) / 3) + 1}분기`;
+  // 받은 분기 전부(1972~) 중 고른 구간만. 처음에는 참고 사진처럼 1986년 1분기부터
+  const all = s.points.map((p) => p[0]);
+  const [a, b] = rangeSlider("cg", all, "1986-01-01", qName, "분기");
+  const p = s.points.slice(a, b + 1);
+  const sets = [
+    line("한국 신용갭", p, css("--kr"), { unit: "%p", borderWidth: 2, labelNote: (x) => ` (${qName(x)})`, endText: `한국 ${p.at(-1)[1].toFixed(1)}` }),
+    line(`신용갭 경보 ${GAP_ALERT}`, [[p[0][0], GAP_ALERT], [p.at(-1)[0], GAP_ALERT]], css("--up"),
+         { unit: "%p", borderWidth: 1.6, borderDash: [6, 4], noHover: true, endText: `경보 ${GAP_ALERT}` }),
+  ];
+  const opts = withEvents(baseOptions({ freq: "Q", yUnit: "%p" }));
+  const ink = css("--ink"), rule = css("--rule");
+  opts.scales.y.grid.color = (ctx) => (ctx.tick.value === 0 ? ink : rule);
+  opts.layout.padding.right = 82;   // 오른쪽: 선 끝 이름표
+  draw("chart-creditgap", { data: { datasets: sets }, options: opts, plugins: [eventLines, endLabels] });
+  $("#cg-note").textContent =
+    "가계와 기업이 빌린 돈(민간신용)을 GDP로 나눈 비율이 장기 추세보다 얼마나 높은지를 나타냅니다. 0보다 높으면 빚이 평소보다 빠르게 늘었다는 뜻이고, " +
+    `${GAP_ALERT}을 넘으면 경보로 봅니다. 0보다 낮으면 빚이 추세보다 적다는 뜻입니다. ` +
+    `전체 자료: ${fmtDate(all[0], "Q")} ~ ${fmtDate(all.at(-1), "Q")}, 두 분기 늦게 나오고 과거 값도 조금씩 고쳐질 수 있습니다. ` +
+    "출처: 국제결제은행(BIS) Credit-to-GDP gaps. 우리말 이름과 설명은 BIS의 공식 번역이 아닙니다.";
+}
+
 /* ── 주담대 ───────────────────────────────────────── */
 function renderMortgage() {
   const y = state.mortYears;
@@ -844,7 +872,7 @@ function renderStatus() {
 }
 function renderAll() {
   renderStatus(); renderHero(); renderTiles(); renderBond(); renderFx();
-  renderGrowth(); renderLong(); renderMoney(); renderDomestic(); renderSurvey(); renderMortgage(); renderBankBond(); renderUsCpi(); renderUsPce(); renderUsOil(); renderCopper(); renderGold(); renderUsJob();
+  renderGrowth(); renderLong(); renderMoney(); renderDomestic(); renderSurvey(); renderCreditGap(); renderMortgage(); renderBankBond(); renderUsCpi(); renderUsPce(); renderUsOil(); renderCopper(); renderGold(); renderUsJob();
 }
 
 // 받는 중이거나 받아 둔 경제지표 자료. 부동산 탭도 이것을 같이 써서 같은 큰 파일을 두 번 받지 않는다.
@@ -931,6 +959,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let ddFrame = 0;
   for (const [id, fn] of [["#dd-from", renderDomestic], ["#dd-to", renderDomestic],
                           ["#bb-from", renderBankBond], ["#bb-to", renderBankBond],
+                          ["#cg-from", renderCreditGap], ["#cg-to", renderCreditGap],
                           ["#cu-from", renderCopper], ["#cu-to", renderCopper], ["#au-from", renderGold], ["#au-to", renderGold]]) {
     $(id).addEventListener("input", () => {
       cancelAnimationFrame(ddFrame);

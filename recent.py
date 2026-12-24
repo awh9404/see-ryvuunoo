@@ -28,6 +28,7 @@ GROUPS: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
     "kb_seoul":    ("KB 서울 아파트 매매지수", "M", ("kr_house_seoul_apt",), ()),
     "survey":      ("대출행태서베이", "Q", tuple(f"svy_{a}_{b}" for a in ("attitude", "risk", "demand")
                                           for b in ("total", "large", "sme", "hh_housing", "hh_general")), ()),
+    "credit_gap":  ("신용갭 (BIS)", "Q", ("kr_credit_gap",), ()),
     "us_money":    ("미국 M1·M2", "M", ("us_m1_yoy", "us_m2_yoy", "us_m1_mom", "us_m2_mom"), ()),
     "us_cpi":      ("미국 CPI", "M", ("us_cpi_yoy", "us_core_cpi_yoy"), ()),
     "us_pce":      ("미국 PCE", "M", ("us_pce_yoy", "us_core_pce_yoy"), ()),

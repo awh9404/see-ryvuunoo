@@ -140,7 +140,8 @@ class NewsTest(unittest.TestCase):
                 mock.patch.object(dataset, "fetch_loans", side_effect=SourceError("x")), \
                 mock.patch.object(dataset.hf, "fetch_khai", side_effect=SourceError("x")), \
                 mock.patch.object(dataset.kofia, "fetch_bank_bond", side_effect=SourceError("x")), \
-                mock.patch.object(dataset.kfb, "fetch_cofix", side_effect=SourceError("x")):
+                mock.patch.object(dataset.kfb, "fetch_cofix", side_effect=SourceError("x")), \
+                mock.patch.object(dataset.bis, "fetch_gap", side_effect=SourceError("x")):
             cache = dataset.collect({"ecos_api_key": "k"}, prev, today=self.TODAY)
         self.assertEqual(cache["policy_news"], prev["policy_news"])
         self.assertIn("policy_news", [e["id"] for e in cache["errors"]])

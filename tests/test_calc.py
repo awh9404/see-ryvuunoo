@@ -55,7 +55,8 @@ class CollectTest(unittest.TestCase):
                 mock.patch("hf.fetch_khai", side_effect=SourceError("접속 안 함")), \
                 mock.patch("policy.fetch_news", side_effect=SourceError("접속 안 함")), \
                 mock.patch("kofia.fetch_bank_bond", side_effect=SourceError("접속 안 함")), \
-                mock.patch("kfb.fetch_cofix", side_effect=SourceError("접속 안 함")):
+                mock.patch("kfb.fetch_cofix", side_effect=SourceError("접속 안 함")), \
+                mock.patch("bis.fetch_gap", side_effect=SourceError("접속 안 함")):
             c = dataset.collect({"fred_api_key": "x"}, prev, today=date(2026, 11, 28))
         self.assertEqual(c["raw"]["us_fed_upper"], [("2026-09-01", 4.0)])
         self.assertNotIn("us_fed_upper", c["sample_ids"])
@@ -71,7 +72,8 @@ class CollectTest(unittest.TestCase):
                 mock.patch("hf.fetch_khai", side_effect=SourceError("접속 안 함")), \
                 mock.patch("policy.fetch_news", side_effect=SourceError("접속 안 함")), \
                 mock.patch("kofia.fetch_bank_bond", side_effect=SourceError("접속 안 함")), \
-                mock.patch("kfb.fetch_cofix", side_effect=SourceError("접속 안 함")):
+                mock.patch("kfb.fetch_cofix", side_effect=SourceError("접속 안 함")), \
+                mock.patch("bis.fetch_gap", side_effect=SourceError("접속 안 함")):
             c = dataset.collect({"fred_api_key": "x"}, prev, today=date(2026, 11, 28))
         self.assertIn("us_fed_upper", c["sample_ids"])   # 옛 버전 값은 쓰지 않음
         self.assertEqual(c["kosis"], prev["kosis"])
