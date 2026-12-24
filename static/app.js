@@ -746,10 +746,10 @@ function renderDomestic() {
                  ["kr_dd_equip", "설비투자", css("--up")], ["kr_dd_domestic", "내수(재고제외)", css("--us")]];
   if (items.some(([k]) => !S(k))) return;
   const quarter = (x) => { const m = +x.slice(5, 7); return ` (${x.slice(0, 4)}년 ${Math.floor((m - 1) / 3) + 1}분기)`; };
-  // 아래 기간 막대: 받은 분기 전부(2000~) 중 고른 구간만 그린다. 처음에는 전체
+  // 아래 기간 막대: 받은 분기 전부(2000~) 중 고른 구간만 그린다. 처음에는 2005년 1분기부터 (사용자 요청 2026-12-24)
   const all = [...new Set(items.flatMap(([k]) => S(k).points.map((p) => p[0])))].sort();
   const qName = (d) => `${d.slice(0, 4)}년 ${Math.floor((+d.slice(5, 7) - 1) / 3) + 1}분기`;
-  const [a, b] = rangeSlider("dd", all, all[0], qName, "분기");
+  const [a, b] = rangeSlider("dd", all, "2005-01-01", qName, "분기");
   const lo = all[a], hi = all[b], n = b - a + 1;
   const sets = items.map(([k, label, color]) => {
     const p = S(k).points.filter((q) => q[0] >= lo && q[0] <= hi);
