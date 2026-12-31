@@ -55,7 +55,7 @@ const supVals = {
   },
 };
 
-// 적정 수요 = 주민등록인구(최신 달) × 0.5% (멀티차트의 적정 공급과 같은 값, ipjuProper). 차트 폭 전체에 가로 점선
+// 적정 수요 = 주민등록인구(최신 달) × 0.8% (멀티차트의 적정 공급과 같은 값, ipjuProper). 차트 폭 전체에 가로 점선
 function supProperSet(key, n) {
   const v = key && ipjuProper(key);
   if (!v) return [];
@@ -82,7 +82,7 @@ const supProperLine = {
 function supProperNote(key) {
   const v = key && ipjuProper(key);
   return v ? ` 점선은 적정 수요(주민등록인구 ${re.popMonth ? re.popMonth.replace("-", ".") + " " : ""}` +
-    `${re.pop[key].toLocaleString("ko-KR")}명 × 0.5% = 연 ${v.toLocaleString("ko-KR")}세대)입니다.` : "";
+    `${re.pop[key].toLocaleString("ko-KR")}명 × ${PROPER_TEXT} = 연 ${v.toLocaleString("ko-KR")}세대)입니다.` : "";
 }
 
 function supOptions({ y1 = false } = {}) {

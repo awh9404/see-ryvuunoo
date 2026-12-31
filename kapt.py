@@ -277,8 +277,41 @@ def monthly(state: dict) -> dict[str, dict[str, int]]:
 
 
 # ── 화면용: 실적(K-apt) + 앞으로 2년 예정(한국부동산원·R114 입주예정물량) ─────────────
-FROM_YEAR = 2005        # 그 전은 재건축으로 없어진 옛 단지가 K-apt에 없어 적게 나온다
+FROM_YEAR = 2005        # 그 전은 고정해 둔 옛날 숫자(data/ipju_old.json)로 보여준다 (load_old)
 PLAN_LAG = 3            # 예정 자료는 이번 달 3달 전부터 (그 전 달은 K-apt 실적이 채운다)
+
+
+def load_old(names: dict[str, str], path: Path | None = None) -> dict[str, dict]:
+    """2004년까지의 옛날 입주물량 → {지역 경로: {'from': 1986, 'n': [...], 'census_until': 1994}}.
+    1986~1994년은 통계청 주택총조사(시·도만), 1995~2004년은 K-apt 단지 합을 2026-12-31 값으로 고정한 것
+    (재건축으로 단지가 목록에서 빠져도 옛날 숫자가 줄지 않게). 통계청 값이 없는 지역은 1995년부터.
+    울산·세종은 그때 경상남도·충청남도 안에 있어서, 지금 그 땅에 있는 K-apt 단지 수(split)를 떼어 준다 (더하면 통계청 합계 그대로)."""
+    import molit
+    try:
+        f = json.loads((path or ROOT / "data" / "ipju_old.json").read_text(encoding="utf-8"))
+        size = FROM_YEAR - f["kapt_from"]
+        sums: dict[str, list[int]] = {}
+        for s, nm in names.items():
+            v = f["kapt"].get(s) or [0] * size
+            p = molit.region_path(nm)
+            for i in range(1, len(p) + 1):
+                k = "/".join(p[:i])
+                sums[k] = [a + b for a, b in zip(sums.get(k) or [0] * size, v)]
+        census = dict(f["census"])
+        split = f.get("split") or {}
+        for s in split.values():
+            census[s["in"]] = [a - b for a, b in zip(census[s["in"]], s["n"])]
+        out = {}
+        for k, v in sums.items():
+            if k in split:
+                out[k] = {"from": f["census_from"], "n": split[k]["n"] + v}
+                continue
+            c = census.get(k)
+            out[k] = {"from": f["census_from"], "n": c + v, "census_until": f["kapt_from"] - 1} if c else {"from": f["kapt_from"], "n": v}
+        return out
+    except (OSError, ValueError, KeyError) as e:
+        print(f"옛날 입주물량을 못 읽음 (2005년부터만 보여줌): {type(e).__name__}")
+        return {}
 
 
 def load_names() -> dict[str, str]:
@@ -438,6 +471,9 @@ def output(state: dict, plan: list[dict] | None = None, today: date | None = Non
     series = {p: {"from": FROM_YEAR, "actual": [a.get(y, 0) for y in years], "plan": [b.get(y, 0) for y in years],
                   "sale": [c.get(y, 0) for y in years]}
               for p, (a, b, c) in sums.items() if members[p] <= done}
+    for p, o in load_old(names).items():
+        if p in series:
+            series[p]["old"] = o
     return {"series": series, "progress": progress(state), "plan_file": portal.path("plan").name if plan else None,
             "plan_until": plan_until, "sale_after": sale_after if sold else None}
 

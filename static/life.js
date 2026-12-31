@@ -1,7 +1,7 @@
 "use strict";
 /* 부동산 > 생활권: 왼쪽 목록에서 여러 지역을 체크하면 입주물량(연도별 막대)을 지역별 색으로 쌓아 더하고,
-   적정 수요(고른 지역 인구 합 × 0.5%)를 점선으로 그린다. 지역마다 KB 매매·전세지수 선을 따로 켜고 끈다 (처음엔 모두 꺼짐).
-   realestate.js의 re, esc, reRegion, reTitle, reLast, rePoints, ipjuProper, endRoom, endNames와 app.js의 charts, css, alpha, line, baseOptions를 함께 쓴다. */
+   적정 수요(고른 지역 인구 합 × 0.8%)를 점선으로 그린다. 지역마다 KB 매매·전세지수 선을 따로 켜고 끈다 (처음엔 모두 꺼짐).
+   realestate.js의 re, esc, reRegion, reTitle, reLast, rePoints, ipjuProper, ipjuBars, ipjuOldNote, PROPER_RATE, PROPER_TEXT, endRoom, endNames와 app.js의 charts, css, alpha, line, baseOptions를 함께 쓴다. */
 
 const LIFE = {
   keys: [],             // 고른 지역 (고른 순서 = 막대 쌓는 순서 = 색 순서)
@@ -113,15 +113,12 @@ function lifeRender() {
   const sets = [];
   const noIpju = [];
   let x0 = null, x1 = null;
+  // 고른 곳 모두 자료가 있는 해부터 쌓는다 (시·군·구는 1995년부터라, 일부만 더한 합계가 나오지 않게).
+  const first = Math.max(...keys.filter((k) => ipju[k]).map((k) => ipju[k].old?.from ?? ipju[k].from));
   for (const k of keys) {
     const d = ipju[k];   // 상위 지역 값으로 대신하지 않는다 (같은 집을 두 번 더하게 되므로)
     if (!d) { noIpju.push(lifeName(k)); continue; }
-    const bars = [];
-    d.actual.forEach((a, i) => {
-      const y = d.from + i, p = d.plan[i], s = d.sale?.[i] || 0, x = `${y}-07-01`;
-      if (x < from || (x > to && !(latest && y >= re.y1))) return;
-      bars.push({ y, a, p, s, x });
-    });
+    const bars = ipjuBars(d).filter((b) => b.y >= first && b.x >= from && (b.x <= to || (latest && b.y >= re.y1)));
     if (!bars.length) continue;
     x0 = x0 == null || bars[0].y < x0 ? bars[0].y : x0;
     x1 = x1 == null || bars.at(-1).y > x1 ? bars.at(-1).y : x1;
@@ -136,10 +133,10 @@ function lifeRender() {
       labelNote: (x) => ipjuParts(bars.find((q) => q.x === x) || {}).replace(/ \(\d+년(: )?/, " (").replace(" ()", ""),
     });
   }
-  // 적정 수요 = 고른 지역 인구 합 × 0.5% (인구 자료가 없는 지역이 하나라도 있으면 그리지 않는다)
+  // 적정 수요 = 고른 지역 인구 합 × 0.8% (인구 자료가 없는 지역이 하나라도 있으면 그리지 않는다)
   const pops = keys.map((k) => re.pop?.[k]);
   const pop = pops.every((v) => v) ? pops.reduce((a, b) => a + b, 0) : null;
-  const need = pop ? Math.round(pop * 0.005) : null;
+  const need = pop ? Math.round(pop * PROPER_RATE) : null;
   if (need && x0 != null) {
     sets.push(line("적정 수요", [[`${x0}-01-01`, need], [`${x1}-12-31`, need]], alpha(css("--ink"), 0.8), {
       unit: "세대", yAxisID: "y_ipju", stack: "need", borderWidth: 1.5, borderDash: [6, 5], noHover: true,
@@ -180,10 +177,11 @@ function lifeRender() {
     : `${keys.length}곳 · 막대는 입주물량(지역별로 쌓음), 선은 KB 지수`;
   const plan = re.data.series.ipju.plan_until;
   document.getElementById("re-note").textContent =
-    "입주물량: 공동주택관리정보시스템(K-apt) 단지의 사용승인일·세대수를 지역별로 더한 값(멀티차트와 같은 자료, 2005년부터)." +
+    "입주물량: 공동주택관리정보시스템(K-apt) 단지의 사용승인일·세대수를 지역별로 더한 값(멀티차트와 같은 자료)." +
+    ipjuOldNote(keys) + (first > 1986 ? ` 고른 곳 모두 자료가 있는 ${first}년부터 쌓습니다.` : "") +
     (plan ? ` 옅은 막대는 한국부동산원·부동산R114 입주예정물량(${plan.replace("-", ".")}까지)이 섞인 해입니다.` : "") +
     ipjuSaleNote(re.data.series.ipju) +
-    (need ? ` 점선은 적정 수요(고른 지역 주민등록인구 합 ${lifeN(pop)}명 × 0.5% = 연 ${lifeN(need)}세대)입니다.`
+    (need ? ` 점선은 적정 수요(고른 지역 주민등록인구 합 ${lifeN(pop)}명 × ${PROPER_TEXT} = 연 ${lifeN(need)}세대)이고, 지금 인구로 셈한 값이라 인구가 달랐던 옛날에는 맞지 않을 수 있습니다.`
       : " 인구 자료가 없는 지역이 있어 적정 수요 점선은 그리지 않았습니다.") +
     (noIpju.length ? ` ${noIpju.join(", ")}은(는) 입주물량 자료가 없어 막대에서 빠졌습니다.` : "") +
     ` 선: KB부동산 월간 아파트 매매·전세지수(${re.data.source_file}, 2022.01 = 100), 매매는 실선·전세는 점선. 지역 옆 [매매]·[전세]를 눌러 켜고 끕니다.`;

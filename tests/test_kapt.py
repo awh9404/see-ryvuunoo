@@ -1,6 +1,8 @@
 import json
+import tempfile
 import unittest
 from datetime import date
+from pathlib import Path
 from unittest import mock
 
 import kapt
@@ -92,6 +94,44 @@ class OutputTest(unittest.TestCase):
         self.assertIn("부산광역시/해운대구", o)
         self.assertNotIn("부산광역시/남구", o)
         self.assertNotIn("부산광역시", o)    # 시·도 합계도 아직 안 냄
+
+    def test_old_years_census_for_sido_and_fixed_kapt_sum(self):
+        # 1986~94년 통계청(시·도만) + 1995~2004년 고정한 단지 합. 시·군·구는 1995년부터
+        f = {"census_from": 1986, "census": {"부산광역시": list(range(1, 10))}, "kapt_from": 1995,
+             "kapt": {"26350": [100] * 10, "26290": [10] * 10}}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "old.json"
+            p.write_text(json.dumps(f), encoding="utf-8")
+            o = kapt.load_old(self.NAMES, p)
+            self.assertEqual(kapt.load_old(self.NAMES, Path(d) / "없음.json"), {})   # 파일이 없어도 나머지는 그대로
+        self.assertEqual(o["부산광역시"], {"from": 1986, "n": list(range(1, 10)) + [110] * 10, "census_until": 1994})
+        self.assertEqual(o["부산광역시/해운대구"], {"from": 1995, "n": [100] * 10})
+
+    def test_old_years_split_new_sido_out_of_old_province(self):   # 울산은 1994년까지 경남에 들어 있었다: 떼어 주고 그만큼 뺀다
+        names = {"31140": "울산광역시 남구", "48310": "경상남도 거제시"}
+        f = {"census_from": 1986, "census": {"경상남도": [50] * 9}, "kapt_from": 1995, "kapt": {"31140": [7] * 10, "48310": [5] * 10},
+             "split": {"울산광역시": {"in": "경상남도", "n": [20] * 9}}}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "old.json"
+            p.write_text(json.dumps(f), encoding="utf-8")
+            o = kapt.load_old(names, p)
+        self.assertEqual(o["경상남도"], {"from": 1986, "n": [30] * 9 + [5] * 10, "census_until": 1994})
+        self.assertEqual(o["울산광역시"], {"from": 1986, "n": [20] * 9 + [7] * 10})
+        self.assertEqual(o["울산광역시/남구"]["from"], 1995)
+
+    def test_old_file_covers_every_region(self):   # 행정구역 코드가 바뀌면 옛날 숫자가 말없이 빠진다
+        f = json.loads((kapt.ROOT / "data" / "ipju_old.json").read_text(encoding="utf-8"))
+        names = kapt.load_names()
+        self.assertEqual(set(f["kapt"]) - set(names), set())
+        o = kapt.load_old(names)
+        self.assertEqual(set(f["census"]) - set(o), set())
+        self.assertEqual({k for k in o if "/" not in k} - set(f["census"]), {"울산광역시", "세종특별자치시"})
+        sido = [v for k, v in o.items() if "/" not in k]
+        self.assertTrue(all(v["from"] == 1986 and min(v["n"]) >= 0 for v in sido))
+        for i in range(9):   # 나눠도 전국 합계는 통계청 그대로
+            self.assertEqual(sum(v["n"][i] for v in sido), sum(v[i] for v in f["census"].values()))
+        self.assertTrue(all(o[k]["from"] + len(o[k]["n"]) == kapt.FROM_YEAR for k in o))
+        self.assertEqual(sum(v[0] for v in f["census"].values()), 129720)   # 통계청 전국 1986년
 
     def test_ignores_complex_dropped_from_list(self):
         # 목록에서 빠진 옛 단지 코드(코드가 바뀐 단지 등)는 세지 않는다

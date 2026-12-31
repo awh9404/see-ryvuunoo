@@ -295,12 +295,7 @@ function reRender() {
       // 보는 기간 끝이 가장 최근 달이면 앞으로 2년 예정 막대도 이어서 그린다
       const d = re.data.series.ipju.data[src];
       const toYm = re.y1 * 12 + re.m1, latest = toYm >= (re.lastYm || 0);
-      const bars = [];
-      d.actual.forEach((a, i) => {
-        const y = d.from + i, p = d.plan[i], s = d.sale?.[i] || 0, x = `${y}-07-01`;
-        if (!(a + p + s) || x < from || (x > to && !(latest && y >= re.y1))) return;
-        bars.push({ y, a, p, s, x });
-      });
+      const bars = ipjuBars(d).filter((b) => b.a + b.p + b.s && b.x >= from && (b.x <= to || (latest && b.y >= re.y1)));
       if (!bars.length) continue;
       const lab = src !== key ? `${name}(${reLast(src)})` : name;
       const half = re.data.series.ipju.plan_until;   // 예정 자료 마지막 달 'YYYY-MM' (그해는 그 달까지만)
@@ -319,7 +314,7 @@ function reRender() {
         },
         endText: `${lab} ${last.y}${last.s ? "(분양)" : last.p ? "(예정)" : ""} ${(last.a + last.p + last.s).toLocaleString("ko-KR")}세대`,
       });
-      // 적정 공급 = 주민등록인구(최신 달) × 0.5% (사용자가 정한 기준). 막대와 같은 눈금 위에 가로 점선
+      // 적정 공급 = 주민등록인구(최신 달) × 0.8% (사용자가 정한 기준). 막대와 같은 눈금 위에 가로 점선
       const ok = ipjuProper(src);
       if (ok) {
         const x0 = `${bars[0].y}-01-01` < from ? from : `${bars[0].y}-01-01`;
@@ -433,7 +428,7 @@ function reRender() {
   document.getElementById("re-title").textContent = reTitle(key);
   const base = re.rebase ? `${fmtDate(re.rebase, "M")} = 100` : "2022.01 = 100 (KB 원래 기준)";
   document.getElementById("re-sub").textContent = {
-    multi: `매매·전세 기준점 ${base} · 그래프를 클릭하면 그 달이 기준점이 됩니다` + (re.rebase ? " (같은 달을 다시 누르면 해제)" : ""),
+    multi: rePriceStart(key, from) + `매매·전세 기준점 ${base} · 그래프를 클릭하면 그 달이 기준점이 됩니다` + (re.rebase ? " (같은 달을 다시 누르면 해제)" : ""),
     deals: "아파트 매매·전세·월세 거래량 (국토교통부 실거래가, 계약일 기준)",
     khai: "주택구입부담지수 (한국주택금융공사 K-HAI, 분기)",
     conv: "전월세전환율과 대출 금리 (2011.01~)",
@@ -508,17 +503,39 @@ function reStripe(color) {
   g.beginPath(); g.moveTo(-2, 10); g.lineTo(10, -2); g.moveTo(-2, 2); g.lineTo(2, -2); g.moveTo(6, 10); g.lineTo(10, 6); g.stroke();
   return (reStripes[color] = g.createPattern(c, "repeat"));
 }
+// 입주물량 한 지역의 연도별 막대 값 (멀티차트·생활권 같이 씀). a 실적, p 예정, s 분양 공고, c 통계청 숫자인 해(1994년까지)
+function ipjuBars(d) {
+  const old = (d.old?.n || []).map((a, i) => ({ y: d.old.from + i, a, p: 0, s: 0, c: d.old.from + i <= (d.old.census_until || 0) }));
+  return old.concat(d.actual.map((a, i) => ({ y: d.from + i, a, p: d.plan[i], s: d.sale?.[i] || 0, c: false })))
+    .map((b) => ({ ...b, x: `${b.y}-07-01` }));
+}
+// 울산·세종은 그때 경남·충남 안에 있어서, 1994년까지는 지금 그 땅의 K-apt 단지 수를 떼어 나눴다 (kapt.load_old의 split)
+const IPJU_OLD_IN = { "울산광역시": "경상남도", "세종특별자치시": "충청남도" };
+function ipjuOldNote(keys) {
+  const split = Object.entries(IPJU_OLD_IN).filter(([k, p]) => keys.includes(k) || keys.includes(p))
+    .map(([k, p]) => ` ${reTitle(k)}의 1986~1994년은 지금 그 땅에 있는 K-apt 단지를 센 값이고, 통계청의 ${reTitle(p)} 숫자에서 그만큼 뺐습니다(그때는 ${reTitle(p)}에 속해 있었음).`);
+  return " 1986~1994년은 통계청 주택총조사의 지은 해별 아파트 수이고 시·도만 있습니다. 1995~2004년은 K-apt 단지 합을 2026.12.31 값으로 고정한 것으로, 시·군·구는 1995년부터 나옵니다." +
+    split.join("");
+}
+// 고른 시작보다 매매·전세지수가 늦게 시작하는 지역이면 알려 준다 (시작을 옮겨도 선이 그대로인 이유)
+function rePriceStart(key, from) {
+  const first = ["sale", "jeonse"].filter((sid) => re.on.has(sid) && reSource(sid, key)).map((sid) => rePoints(sid, reSource(sid, key))[0]?.[0]).filter(Boolean).sort()[0];
+  return first && first > from ? `이 지역 매매·전세지수는 ${+first.slice(0, 4)}년 ${+first.slice(5, 7)}월부터 있습니다 · ` : "";
+}
 // 입주물량 막대 한 해의 설명: (2028년: 예정 8,116 + 분양 공고 3,864)
 function ipjuParts(b) {
+  if (b.c) return ` (${b.y}년: 통계청)`;
   const n = (v) => v.toLocaleString("ko-KR");
   const parts = [[b.a, "실적"], [b.p, "예정"], [b.s, "분양 공고"]].filter(([v]) => v).map(([v, t]) => `${t} ${n(v)}`);
   return parts.length > 1 || !b.a ? ` (${b.y}년: ${parts.join(" + ")})` : ` (${b.y}년)`;
 }
 
-// 적정 공급(세대/년) = 주민등록인구(최신 달) × 0.5%. 인구 자료가 없으면 null
+// 적정 공급 비율: 인구의 0.8% (사용자가 정한 기준 = 인구 ÷ 한 집 2.5명 × 1년 2%). 멀티차트·생활권·공급물량 차트가 함께 쓴다
+const PROPER_RATE = 0.008, PROPER_TEXT = "0.8%";
+// 적정 공급(세대/년) = 주민등록인구(최신 달) × 0.8%. 인구 자료가 없으면 null
 function ipjuProper(key) {
   const p = re.pop?.[key];
-  return p ? Math.round(p * 0.005) : null;
+  return p ? Math.round(p * PROPER_RATE) : null;
 }
 
 // 입주물량 안내 (세는 규칙은 kapt.py 맨 위 설명과 같다)
@@ -528,10 +545,11 @@ function ipjuNote() {
   const src = reSource("ipju", re.region);
   const ok = src && ipjuProper(src);
   const proper = ok ? ` 점선은 적정 공급(주민등록인구 ${re.popMonth ? re.popMonth.replace("-", ".") + " " : ""}` +
-    `${re.pop[src].toLocaleString("ko-KR")}명 × 0.5% = 연 ${ok.toLocaleString("ko-KR")}세대)입니다.` : "";
+    `${re.pop[src].toLocaleString("ko-KR")}명 × ${PROPER_TEXT} = 연 ${ok.toLocaleString("ko-KR")}세대)이고, 지금 인구로 셈한 값이라 인구가 달랐던 옛날에는 맞지 않을 수 있습니다.` : "";
   const until = s.plan_until ? `${s.plan_until.replace("-", ".")}` : "";
   return " 입주물량: 공동주택관리정보시스템(K-apt) 단지의 사용승인일·세대수를 시·군·구별로 더한 값(연도별, 실제 입주보다 0~2달 이를 수 있음)." +
-    " 아파트·주상복합만, 분양·임대 모두 포함, 도시형생활주택 제외. K-apt에 없는 작은 단지는 빠지며, 재건축으로 없어진 옛 단지가 없어 2005년부터 보여줍니다." +
+    " 아파트·주상복합만, 분양·임대 모두 포함, 도시형생활주택 제외. K-apt에 없는 작은 단지는 빠집니다." +
+    (src ? ipjuOldNote([src]) : "") +
     (until ? ` 옅은 막대는 한국부동산원·부동산R114 입주예정물량(${until}까지)이 섞인 해입니다.` : "") +
     ipjuSaleNote(s) + proper +
     " K-apt 원본에 세대수가 두 번 더해진 단지는 호수로 바로잡았습니다.";
@@ -780,6 +798,9 @@ async function reInit() {
           if (!gu.length || list.some((d) => !d)) continue;
           const sum = (k) => list[0].actual.map((_, i) => list.reduce((a, d) => a + (d[k]?.[i] || 0), 0));
           data[g.key] = { from: list[0].from, actual: sum("actual"), plan: sum("plan"), sale: sum("sale") };
+          if (list.every((d) => d.old && d.old.from === list[0].old.from)) {
+            data[g.key].old = { from: list[0].old.from, n: list[0].old.n.map((_, i) => list.reduce((a, d) => a + d.old.n[i], 0)) };
+          }
           if (re.pop && re.pop[g.key] == null && gu.every((r) => re.pop[r.key])) re.pop[g.key] = gu.reduce((a, r) => a + re.pop[r.key], 0);
         }
         re.data.series.ipju = { meta: { unit: "세대", source: "K-apt" }, data, plan_until: q.plan_until, plan_file: q.plan_file,
