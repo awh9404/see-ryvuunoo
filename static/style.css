@@ -392,7 +392,7 @@ button.tl-lab:hover, button.tv-names:hover { background: var(--surface-2); }
 .grd-s small { color: var(--muted); font-weight: 400; }
 .grd-s .grd-wait { color: var(--muted); }
 
-/* 부동산 정책 탭 */
+/* 부동산 규제 탭 */
 #pol-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 #pol-content[hidden] { display: none; }
 .pol a { color: var(--focus); }
@@ -431,12 +431,6 @@ button.tl-lab:hover, button.tv-names:hover { background: var(--surface-2); }
 .pol-next.pk-next { margin-top: 8px; padding: 5px 8px; font-size: .76rem; flex-direction: column; gap: 0; }
 @media (max-width: 1100px) { .pol-key { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .pol-src { margin: 2px 0 0; font-size: .78rem; color: var(--muted); }
-.pol-row { display: grid; align-items: center; gap: 4px 12px; padding: 10px 8px; border-bottom: 1px solid var(--rule); font-size: .88rem; }
-.pol summary { cursor: pointer; list-style: none; }
-.pol summary::-webkit-details-marker { display: none; }
-.pol summary:hover { background: var(--surface-2); }
-.pol summary > i::before { content: "▾"; font-style: normal; color: var(--muted); }
-.pol details[open] > summary > i::before { content: "▴"; }
 /* 지역별 규제: 왼쪽 칸 지도(17개 시·도) + 오른쪽 고른 시·도 자세히 */
 .pol-mapwrap { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 24px; align-items: start; }
 .pol-map { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(5, 64px); gap: 6px; }
@@ -467,26 +461,9 @@ button.tl-lab:hover, button.tv-names:hover { background: var(--surface-2); }
 .pol-st { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: .78rem; font-weight: 600; white-space: nowrap; background: var(--surface-2); color: var(--muted); }
 .pol-st.all { background: color-mix(in srgb, var(--up) 16%, transparent); color: var(--ink); }
 .pol-st.part { background: color-mix(in srgb, var(--accent3) 20%, transparent); color: var(--ink); }
-.pol-body { padding: 10px 12px 14px; background: var(--surface-2); font-size: .86rem; line-height: 1.65; word-break: keep-all; }
-.pol-body p { margin: 0 0 8px; }
-.pol-body ul { margin: 0 0 6px; padding-left: 18px; }
 .pol-sub { font-size: .95rem; font-weight: 700; margin: 20px 0 10px; }
 .pol-diff tbody th { background: none; border-bottom: 1px solid var(--rule); vertical-align: top; }
 .pol-diff td:first-child { font-weight: 400; min-width: 0; }
-.pol-year { font-size: .95rem; font-weight: 700; margin: 18px 0 4px; }
-.pol-row.pl { grid-template-columns: 6.2em minmax(0, 1fr) 1em; align-items: start; }
-.pl-date { color: var(--muted); font-variant-numeric: tabular-nums; }
-.pl-main { word-break: keep-all; line-height: 1.55; }
-.pl-sum { display: block; color: var(--muted); }
-.pol-tag { display: inline-block; margin-left: 4px; padding: 0 8px; border-radius: 999px; font-size: .74rem; font-weight: 600; line-height: 1.7; white-space: nowrap; background: var(--surface-2); color: var(--ink); }
-.pol-tag.t0 { background: color-mix(in srgb, var(--down) 16%, transparent); }
-.pol-tag.t1 { background: color-mix(in srgb, var(--accent3) 20%, transparent); }
-.pol-tag.t2 { background: color-mix(in srgb, var(--kr) 18%, transparent); }
-.pol-tag.st { background: none; border: 1px solid var(--rule); color: var(--muted); }
-.pol-news { list-style: none; margin: 0; padding: 0; font-size: .88rem; }
-.pol-news li { display: grid; grid-template-columns: 6.2em 6.5em minmax(0, 1fr); gap: 2px 12px; padding: 9px 8px; border-bottom: 1px solid var(--rule); word-break: keep-all; }
-.pn-date, .pn-dept { color: var(--muted); font-variant-numeric: tabular-nums; }
-.pol-more { margin-top: 10px; border: 0; background: var(--surface-2); color: var(--ink); border-radius: 999px; padding: 6px 14px; font-size: .82rem; cursor: pointer; }
 @media (max-width: 900px) { .pol-cards { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) {
   .tabs a { padding: 7px 8px; font-size: .86rem; white-space: nowrap; }
@@ -497,10 +474,6 @@ button.tl-lab:hover, button.tv-names:hover { background: var(--surface-2); }
   .pol-map { grid-template-rows: repeat(5, 54px); }
   .pd-cnt dd { font-size: 1rem; }
   .pol-st { padding: 1px 7px; }
-  .pol-row.pl { grid-template-columns: minmax(0, 1fr) 1em; }
-  .pl-date { grid-column: 1 / -1; font-size: .78rem; }
-  .pol-news li { grid-template-columns: auto 1fr; }
-  .pol-news li a { grid-column: 1 / -1; }
 }
 
 /* 내수경기 차트 아래 기간 막대 (두 손잡이) */

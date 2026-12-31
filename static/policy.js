@@ -1,15 +1,13 @@
-// '부동산 정책' 탭: 지금 적용 중인 규제(대출·세금) + 지역별 규제 + 새 정부 발표(매일 자동) + 정책 목록
-// 내용은 policy.json(정부 발표 원문으로 확인해서 적음), 새 발표 목록은 data.json의 policy_news
+// '부동산 규제' 탭: 지금 적용 중인 규제(대출·세금) + 지역별 규제
+// 내용은 policy.json(정부 발표 원문으로 확인해서 적음)
 (() => {
-  const TAGS = ["대출", "세금", "규제지역"];
-  const NEWS_SHOW = 5;         // 처음에 보이는 새 발표 수
-  let data = null, loading = false, tag = "전체", newsAll = false;
+  const TAGS = ["대출", "세금"];
+  let data = null, loading = false;
 
   const box = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const dot = (d) => esc(String(d || "").replace(/(\d{4})-(\d\d)(?:-(\d\d))?/g, (_, y, m, x) => `${y}.${m}${x ? "." + x : ""}`));
   const link = (url, text) => (/^https:\/\//.test(url || "") ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : "");
-  const tagsHtml = (tags) => tags.map((t) => `<span class="pol-tag t${TAGS.indexOf(t)}">${esc(t)}</span>`).join("");
 
   // '앞으로 바뀜' 띠 머리말: 문장 속 첫 날짜('2027년 1월부터' → '2027.01부터'). 날짜가 없으면 개편안/곧 바뀜
   function nextWhen(t) {
@@ -98,63 +96,25 @@
       <div><dt>토지거래허가구역</dt><dd>${cnt("permit")}</dd></div></dl>${body}`;
   }
 
-  function renderNews() {
-    const news = (typeof state !== "undefined" && state.data?.policy_news) || [];
-    box("pol-news-panel").hidden = !news.length;
-    box("pol-news").innerHTML = (newsAll ? news : news.slice(0, NEWS_SHOW)).map((n) =>
-      `<li><span class="pn-date">${dot(n.date)}</span><span class="pn-dept">${esc(n.dept)}</span>` +
-      `${link(`https://www.korea.kr/briefing/pressReleaseView.do?newsId=${encodeURIComponent(n.id)}`, n.title)}</li>`).join("");
-    const more = box("pol-news-more");
-    more.hidden = news.length <= NEWS_SHOW;
-    more.textContent = newsAll ? "접기" : `${news.length - NEWS_SHOW}건 더 보기`;
-  }
-
-  function renderList() {
-    const rows = data.list.filter((x) => tag === "전체" || x.tags.includes(tag));
-    let year = "";
-    box("pol-list").innerHTML = rows.map((x) => {
-      const y = x.date.slice(0, 4);
-      const head = y !== year ? `<h3 class="pol-year">${y}</h3>` : "";
-      year = y;
-      return `${head}<details><summary class="pol-row pl"><span class="pl-date">${dot(x.date)}</span>
-        <span class="pl-main"><b>${esc(x.name)}</b> ${tagsHtml(x.tags)}${x.status === "시행 중" ? "" : `<span class="pol-tag st">${esc(x.status)}</span>`}
-        <span class="pl-sum">${esc(x.summary)}</span></span><i aria-hidden="true"></i></summary>
-        <div class="pol-body"><ul>${x.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>
-        <p class="pol-src">시행: ${dot(x.effective)} ${link(x.url, "정부 발표 원문")}</p></div></details>`;
-    }).join("");
-  }
-
   async function init() {
-    renderNews();
     if (data || loading) return;
     loading = true;
     try {
       const r = await fetch("policy.json", { cache: "no-cache" });
       if (!r.ok) throw new Error(r.status);
       data = await r.json();
-      renderNow(); renderRegions(); renderList();
+      renderNow(); renderRegions();
       box("pol-content").hidden = false;
       box("pol-fail").hidden = true;
     } catch (e) {
       data = null;
       box("pol-fail").hidden = false;
-      console.warn("정책 자료를 불러오지 못함", e);
+      console.warn("규제 자료를 불러오지 못함", e);
     } finally { loading = false; }
   }
   window.policyInit = init;
-  window.policyNews = renderNews;   // 새 발표 목록은 data.json을 다 받은 뒤 다시 그린다
 
   document.addEventListener("DOMContentLoaded", () => {
-    box("pol-tags").addEventListener("click", (e) => {
-      const b = e.target.closest("button"); if (!b || !data) return;
-      tag = b.dataset.t;
-      for (const x of box("pol-tags").querySelectorAll("button")) {
-        x.classList.toggle("on", x === b);
-        x.setAttribute("aria-pressed", String(x === b));
-      }
-      renderList();
-    });
-    box("pol-news-more").addEventListener("click", () => { newsAll = !newsAll; renderNews(); });
     box("pol-map").addEventListener("click", (e) => {
       const b = e.target.closest(".pm-tile"); if (!b || !data) return;
       pick = b.dataset.s; renderPick();

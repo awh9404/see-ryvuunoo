@@ -40,7 +40,7 @@ class BisTest(unittest.TestCase):
         gap = [["2026-01-01", -15.1257], ["2026-04-01", -22.6033]]
         no = SourceError("x")
         with mock.patch.object(dataset, "_fetch_one", side_effect=no), mock.patch("hf.fetch_khai", side_effect=no), \
-                mock.patch("policy.fetch_news", side_effect=no), mock.patch("kofia.fetch_bank_bond", side_effect=no), \
+                mock.patch("kofia.fetch_bank_bond", side_effect=no), \
                 mock.patch("kfb.fetch_cofix", side_effect=no), mock.patch("bis.fetch_gap", side_effect=no):
             c = dataset.collect({"fred_api_key": "x"}, {"credit_gap": gap}, today=date(2026, 12, 24))
         self.assertIn("bis_gap", [e["id"] for e in c["errors"]])

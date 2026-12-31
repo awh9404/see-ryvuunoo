@@ -15,7 +15,6 @@ import hf
 import kfb
 import kofia
 import kosis
-import policy
 import recent
 import sample
 from indicators import FULL_START, RAW, START, SURVEY_GROUPS, UNSOLD_REGIONS
@@ -161,14 +160,6 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
         except Exception as e:  # noqa: BLE001
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             errors.append({"id": "ecos_loan", "name": "시·도별 가계대출(한국은행)", "message": msg})
-    # 새로 나온 부동산 정책 발표 목록(정책브리핑, 최근 60일): 키 필요 없음. 실패하면 이전 목록을 유지
-    news = (prev or {}).get("policy_news")
-    if keys["ecos"] or keys["fred"]:   # 키가 없는 테스트·샘플 화면에서는 인터넷에 나가지 않는다
-        try:
-            news = _timed("policy.fetch_news", policy.fetch_news, today, news)
-        except Exception as e:  # noqa: BLE001
-            msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
-            errors.append({"id": "policy_news", "name": "새 정책 발표 목록(정책브리핑)", "message": msg})
     # 주택금융공사 주택구입부담지수(K-HAI, 시·도, 분기): 키 필요 없음. 실패하면 이전 값을 유지
     # 키가 하나도 없을 때(샘플 화면·테스트)는 받지 않는다 (테스트가 인터넷에 나가 느려지지 않게)
     hf_data = (prev or {}).get("hf")
@@ -204,8 +195,7 @@ def collect(config: dict, prev: dict | None, today: date | None = None) -> dict:
             errors.append({"id": "bis_gap", "name": "신용갭(국제결제은행)", "message": msg})
     return {"fetched_at": time.time(), "raw": raw, "bank_bond": bond_data, "cofix": cofix_data, "credit_gap": gap_data, "sample_ids": sample_ids, "errors": errors,
             "kosis": kosis_data, "hf": hf_data, "conv": conv_data,
-            "supply": supply_data, "supply_size": size_data, "population": pop_data, "hh_loan": loan_data, "migration": mig_data,
-            "policy_news": news}
+            "supply": supply_data, "supply_size": size_data, "population": pop_data, "hh_loan": loan_data, "migration": mig_data}
 
 
 def load_cache() -> dict | None:
@@ -456,7 +446,6 @@ def build(cache: dict, today: date | None = None) -> dict:
         "errors": errors,
         "series": out,
         "realestate": realestate,
-        "policy_news": cache.get("policy_news") or [],
     }
 
 

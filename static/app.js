@@ -898,7 +898,6 @@ async function load(force = false) {
   try {
     state.data = await fetchData(force);
     renderAll();
-    if (window.policyNews) window.policyNews();
   } catch (e) {
     $("#updated").textContent = `데이터를 불러오지 못했습니다: ${e.message}. 서버 창이 켜져 있는지 확인하세요.`;
   } finally {
