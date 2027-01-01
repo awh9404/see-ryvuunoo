@@ -55,7 +55,7 @@ const supVals = {
   },
 };
 
-// 적정 수요 = 주민등록인구(최신 달) × 0.8% (멀티차트의 적정 공급과 같은 값, ipjuProper). 차트 폭 전체에 가로 점선
+// 적정 수요 = 주민등록인구(최신 달) × 0.8% (멀티차트의 한계 공급과 같은 값, ipjuProper). 차트 폭 전체에 가로 점선
 function supProperSet(key, n) {
   const v = key && ipjuProper(key);
   if (!v) return [];

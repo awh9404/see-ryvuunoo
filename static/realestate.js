@@ -314,13 +314,13 @@ function reRender() {
         },
         endText: `${lab} ${last.y}${last.s ? "(분양)" : last.p ? "(예정)" : ""} ${(last.a + last.p + last.s).toLocaleString("ko-KR")}세대`,
       });
-      // 적정 공급 = 주민등록인구(최신 달) × 0.8% (사용자가 정한 기준). 막대와 같은 눈금 위에 가로 점선
+      // 한계 공급 = 주민등록인구(최신 달) × 0.8% (사용자가 정한 기준). 막대와 같은 눈금 위에 가로 점선
       const ok = ipjuProper(src);
       if (ok) {
         const x0 = `${bars[0].y}-01-01` < from ? from : `${bars[0].y}-01-01`;
-        sets.push(line("적정 공급", [[x0, ok], [`${last.y}-12-31`, ok]], alpha(css("--ink"), 0.8), {   // 초록 막대 위에서도 잘 보이게 밝은 색
+        sets.push(line("한계 공급", [[x0, ok], [`${last.y}-12-31`, ok]], alpha(css("--ink"), 0.8), {   // 초록 막대 위에서도 잘 보이게 밝은 색
           unit: "세대", yAxisID: "y_ipju", borderWidth: 1.5, borderDash: [6, 5], noHover: true,
-          endText: `적정 공급 ${ok.toLocaleString("ko-KR")}세대`,
+          endText: `한계 공급 ${ok.toLocaleString("ko-KR")}세대`,
         }));
       }
       continue;
@@ -530,9 +530,9 @@ function ipjuParts(b) {
   return parts.length > 1 || !b.a ? ` (${b.y}년: ${parts.join(" + ")})` : ` (${b.y}년)`;
 }
 
-// 적정 공급 비율: 인구의 0.8% (사용자가 정한 기준 = 인구 ÷ 한 집 2.5명 × 1년 2%). 멀티차트·생활권·공급물량 차트가 함께 쓴다
+// 한계 공급 비율: 인구의 0.8% (사용자가 정한 기준 = 인구 ÷ 한 집 2.5명 × 1년 2%). 멀티차트·생활권·공급물량 차트가 함께 쓴다
 const PROPER_RATE = 0.008, PROPER_TEXT = "0.8%";
-// 적정 공급(세대/년) = 주민등록인구(최신 달) × 0.8%. 인구 자료가 없으면 null
+// 한계 공급(세대/년) = 주민등록인구(최신 달) × 0.8%. 인구 자료가 없으면 null
 function ipjuProper(key) {
   const p = re.pop?.[key];
   return p ? Math.round(p * PROPER_RATE) : null;
@@ -544,7 +544,7 @@ function ipjuNote() {
   if (!s || !re.on.has("ipju")) return "";
   const src = reSource("ipju", re.region);
   const ok = src && ipjuProper(src);
-  const proper = ok ? ` 점선은 적정 공급(주민등록인구 ${re.popMonth ? re.popMonth.replace("-", ".") + " " : ""}` +
+  const proper = ok ? ` 점선은 한계 공급(주민등록인구 ${re.popMonth ? re.popMonth.replace("-", ".") + " " : ""}` +
     `${re.pop[src].toLocaleString("ko-KR")}명 × ${PROPER_TEXT} = 연 ${ok.toLocaleString("ko-KR")}세대)이고, 지금 인구로 셈한 값이라 인구가 달랐던 옛날에는 맞지 않을 수 있습니다.` : "";
   const until = s.plan_until ? `${s.plan_until.replace("-", ".")}` : "";
   return " 입주물량: 공동주택관리정보시스템(K-apt) 단지의 사용승인일·세대수를 시·군·구별로 더한 값(연도별, 실제 입주보다 0~2달 이를 수 있음)." +
@@ -756,7 +756,7 @@ async function reInit() {
         re.pop = {};
         re.popMonth = e.realestate.population.month;
         for (const r of re.data.regions) {
-          if (r.level === 0) { if (pop[r.key] != null) re.pop[r.key] = pop[r.key]; continue; }   // 시·도 (적정 공급 점선용)
+          if (r.level === 0) { if (pop[r.key] != null) re.pop[r.key] = pop[r.key]; continue; }   // 시·도 (한계 공급 점선용)
           if (/개구$/.test(r.name)) continue;
           if (r.key.split("/").pop().includes("·")) {   // KB '제주·서귀포'처럼 묶인 지역은 각 시 인구를 더한다
             const top = r.key.split("/")[0];
@@ -792,7 +792,7 @@ async function reInit() {
           const hit = [last, last + "시", last.replace(/시$/, "")].map((x) => base + x).find((c) => q.series[c]);
           if (hit) data[r.key] = q.series[hit];
         }
-        // 서울 강북14개구·강남11개구: 아래 구를 모두 더한다 (적정 공급에 쓰는 인구도 같이)
+        // 서울 강북14개구·강남11개구: 아래 구를 모두 더한다 (한계 공급에 쓰는 인구도 같이)
         for (const g of re.data.regions.filter((r) => /개구$/.test(r.name))) {
           const gu = re.data.regions.filter((r) => r.parent === g.key), list = gu.map((r) => data[r.key]);
           if (!gu.length || list.some((d) => !d)) continue;
