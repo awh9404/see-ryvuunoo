@@ -1,6 +1,6 @@
 "use strict";
 /* 부동산 > 생활권: 왼쪽 목록에서 여러 지역을 체크하면 입주물량(연도별 막대)을 지역별 색으로 쌓아 더하고,
-   적정 수요(고른 지역 인구 합 × 0.8%)를 점선으로 그린다. 지역마다 KB 매매·전세지수 선을 따로 켜고 끈다 (처음엔 모두 꺼짐).
+   한계 공급(고른 지역 인구 합 × 0.8%)를 점선으로 그린다. 지역마다 KB 매매·전세지수 선을 따로 켜고 끈다 (처음엔 모두 꺼짐).
    realestate.js의 re, esc, reRegion, reTitle, reLast, rePoints, ipjuProper, ipjuBars, ipjuOldNote, PROPER_RATE, PROPER_TEXT, endRoom, endNames와 app.js의 charts, css, alpha, line, baseOptions를 함께 쓴다. */
 
 const LIFE = {
@@ -133,14 +133,14 @@ function lifeRender() {
       labelNote: (x) => ipjuParts(bars.find((q) => q.x === x) || {}).replace(/ \(\d+년(: )?/, " (").replace(" ()", ""),
     });
   }
-  // 적정 수요 = 고른 지역 인구 합 × 0.8% (인구 자료가 없는 지역이 하나라도 있으면 그리지 않는다)
+  // 한계 공급 = 고른 지역 인구 합 × 0.8% (인구 자료가 없는 지역이 하나라도 있으면 그리지 않는다)
   const pops = keys.map((k) => re.pop?.[k]);
   const pop = pops.every((v) => v) ? pops.reduce((a, b) => a + b, 0) : null;
   const need = pop ? Math.round(pop * PROPER_RATE) : null;
   if (need && x0 != null) {
-    sets.push(line("적정 수요", [[`${x0}-01-01`, need], [`${x1}-12-31`, need]], alpha(css("--ink"), 0.8), {
+    sets.push(line("한계 공급", [[`${x0}-01-01`, need], [`${x1}-12-31`, need]], alpha(css("--ink"), 0.8), {
       unit: "세대", yAxisID: "y_ipju", stack: "need", borderWidth: 1.5, borderDash: [6, 5], noHover: true,
-      endText: `적정 수요 ${lifeN(need)}세대`,
+      endText: `한계 공급 ${lifeN(need)}세대`,
     }));
   }
   // KB 매매·전세지수 선 (켠 것만). 매매는 실선, 전세는 점선
@@ -181,8 +181,8 @@ function lifeRender() {
     ipjuOldNote(keys) + (first > 1986 ? ` 고른 곳 모두 자료가 있는 ${first}년부터 쌓습니다.` : "") +
     (plan ? ` 옅은 막대는 한국부동산원·부동산R114 입주예정물량(${plan.replace("-", ".")}까지)이 섞인 해입니다.` : "") +
     ipjuSaleNote(re.data.series.ipju) +
-    (need ? ` 점선은 적정 수요(고른 지역 주민등록인구 합 ${lifeN(pop)}명 × ${PROPER_TEXT} = 연 ${lifeN(need)}세대)이고, 지금 인구로 셈한 값이라 인구가 달랐던 옛날에는 맞지 않을 수 있습니다.`
-      : " 인구 자료가 없는 지역이 있어 적정 수요 점선은 그리지 않았습니다.") +
+    (need ? ` 점선은 한계 공급(고른 지역 주민등록인구 합 ${lifeN(pop)}명 × ${PROPER_TEXT} = 연 ${lifeN(need)}세대)이고, 지금 인구로 셈한 값이라 인구가 달랐던 옛날에는 맞지 않을 수 있습니다.`
+      : " 인구 자료가 없는 지역이 있어 한계 공급 점선은 그리지 않았습니다.") +
     (noIpju.length ? ` ${noIpju.join(", ")}은(는) 입주물량 자료가 없어 막대에서 빠졌습니다.` : "") +
     ` 선: KB부동산 월간 아파트 매매·전세지수(${re.data.source_file}, 2022.01 = 100), 매매는 실선·전세는 점선. 지역 옆 [매매]·[전세]를 눌러 켜고 끕니다.`;
 }
